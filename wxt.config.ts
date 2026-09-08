@@ -33,4 +33,5 @@ export default defineConfig({
 			win_chrome: "C:\\chromium\\chrome.exe"
 		}
 	},
+	outDir: "output",
 });

@@ -233,7 +233,7 @@ export default defineBackground(() => {
 							void script_worker(session_id, script, function_arguments ?? {}, true);
 							return success_message({});
 						}
-						await progress_report(session_id, { name: String(script_id) } as Script, "error", "Invalid script with id " + script_id);
+						progress_report(session_id, { name: String(script_id) } as Script, "error", "Invalid script with id " + script_id);
 					}
 					return error_message("Invalid script with id "+script_id);
 				}
@@ -245,22 +245,22 @@ export default defineBackground(() => {
 						if(!trigger_id) return error_message("Invalid trigger with id "+trigger_id);
 						const trigger = shared.get_trigger(trigger_id);
 						if (!trigger) {
-							await progress_report(session_id, { name: String(trigger_id) } as Script, "error", "Invalid trigger with id " + trigger_id);
+							progress_report(session_id, { name: String(trigger_id) } as Script, "error", "Invalid trigger with id " + trigger_id);
 							return error_message("Invalid trigger with id "+trigger_id);
 						}
 						const script = shared.get_script(trigger.script_id);
 						if (!script) {
-							await progress_report(session_id, { name: trigger.name } as Script, "error", "Trigger `"+trigger.name+"` references missing script `"+trigger.script_id+"`.");
+							progress_report(session_id, { name: trigger.name } as Script, "error", "Trigger `"+trigger.name+"` references missing script `"+trigger.script_id+"`.");
 							return error_message("Trigger #"+trigger_id+" references missing script");
 						}
 
 						if (trigger.conditionGroups.length) {
 							const lineContext = conditionGroupsToMessageContext(trigger.conditionGroups);
-							const result = await checkConditions(trigger.conditionGroups, {}, bot, undefined, lineContext);
+							const result = await checkConditions(trigger.conditionGroups, {}, lineContext, bot, undefined);
 							if(!result.success || !result.result) return error_message("Trigger #"+trigger_id+" conditions failed. "+result.error);
 						}
 
-						await progress_report(session_id, script, "progress", "Trigger `"+trigger.name+"` conditions fulfilled.");
+						progress_report(session_id, script, "progress", "Trigger `"+trigger.name+"` conditions fulfilled.");
 						void script_worker(session_id, script, {}, true, bot);
 						return success_message({});
 					}
@@ -293,7 +293,7 @@ export default defineBackground(() => {
 		async function report_script_issue(session_id: number|null, script: Script, context: string, error: unknown) {
 			const errorText = error instanceof Error ? error.message : String(error);
 			LOGGER.log(context, error);
-			await progress_report(session_id, script, "error", `${context}: ${errorText}`);
+			progress_report(session_id, script, "error", `${context}: ${errorText}`);
 		}
 
 		function conditionGroupsToMessageContext(conditionGroups: ConditionGroup[]): ScriptMessageContext {
@@ -311,8 +311,7 @@ export default defineBackground(() => {
 			const otherConditions: Condition[] = [];
 			for (let condIndex = 0; condIndex < conditions.length; condIndex++) {
 				const condition = conditions[condIndex]!;
-				if (condition.target.target_type === ConditionTargetType.VARIABLE
-				) {
+				if (condition.target.target_type === ConditionTargetType.VARIABLE) {
 					variableConditions.push(condition);
 				} else if (condition.target.target_type === ConditionTargetType.HOSTNAME
 					|| condition.target.target_type === ConditionTargetType.URL
@@ -404,12 +403,12 @@ export default defineBackground(() => {
 			return { success: true, result: true, error: "", message_context };
 		}
 
-		async function checkConditions(conditionGroups: ConditionGroup[], local_variables: Record<string, string>, bot?: BotInstance, foreach_context?: ForeachContext, message_context?: ScriptMessageContext): Promise<{ success: boolean; result: boolean; error: string; message_context?: ScriptMessageContext }> {
+		async function checkConditions(conditionGroups: ConditionGroup[], local_variables: Record<string, string>, message_context: ScriptMessageContext, bot?: BotInstance, foreach_context?: ForeachContext): Promise<{ success: boolean; result: boolean; error: string; message_context?: ScriptMessageContext }> {
 			if (!conditionGroups.length) return { success: true, result: true, error: "", message_context };
 			let lastResult: { success: boolean; result: boolean; error: string; message_context?: ScriptMessageContext } = { success: true, result: false, error: "", message_context };
 			for (const group of conditionGroups) {
 				const groupContext = conditionGroupsToMessageContext([group]);
-				const result = await checkConditionGroup(group.conditions, local_variables, bot, foreach_context, message_context);
+				const result = await checkConditionGroup(group.conditions, local_variables, message_context, bot, foreach_context);
 				if (!result.success) return result;
 				if (result.result) return result;
 				lastResult = result;
@@ -433,7 +432,7 @@ export default defineBackground(() => {
 			try {
 				// We do not get bot focus on start, because we have actions that opens URLs -> new bot
 				// const bot = _bot  ?? await COMMANDER.getBotFocus();
-				await progress_report(session_id, script, "progress", "Script `" + script.name + "` started");
+				progress_report(session_id, script, "progress", "Script `" + script.name + "` started");
 
 				const local_variables: Record<string, string> = pass_variables;
 				function setVariable(scope: string, name: string, value: string) {
@@ -457,19 +456,19 @@ export default defineBackground(() => {
 					const script_line = script.lines[index]!;
 					const lineContext = conditionGroupsToMessageContext(script_line.conditionGroups);
 					if (script_line.conditionGroups.length) {
-						const result = await checkConditions(script_line.conditionGroups, local_variables, bot, foreach_context, lineContext);
+						const result = await checkConditions(script_line.conditionGroups, local_variables, lineContext, bot, foreach_context);
 						// "No bot available with the current conditions" -> ERROR, should skip instead
 						LOGGER.debug("line #"+index+" sendMessage_filtered_frames0 result ", result);
 						if (!result.success) {
-							await progress_report(session_id, script, "error", "Script `"+script.name+"` line #"+index+" aborted. "+result.error);
+							progress_report(session_id, script, "error", "Script `"+script.name+"` line #"+index+" aborted. "+result.error);
 							// should not abort here on false
 							return;
 						}
 						if (!result.result) {
-							await progress_report(session_id, script, "info", "Script `"+script.name+"`: line #"+index+" skipped — condition false: "+result.error);
+							progress_report(session_id, script, "info", "Script `"+script.name+"`: line #"+index+" skipped — condition false: "+result.error);
 							continue;
 						}
-						await progress_report(session_id, script, "progress", "Script `"+script.name+"`: line #"+index+" — All conditions are true.");
+						progress_report(session_id, script, "progress", "Script `"+script.name+"`: line #"+index+" — All conditions are true.");
 					}
 
 					for (let actionIndex = 0; actionIndex < script_line.actions.length; actionIndex++) {
@@ -480,7 +479,7 @@ export default defineBackground(() => {
 									if (!action.arguments.id) throw new Error("Error in script#" + script.id + ": script_id is invalid");
 									const action_script = shared.get_script(action.arguments.id);
 									if (!action_script) throw new Error("Error in script#"+script.id+": missing nested script `"+action.arguments.id+"`");
-									await progress_report(session_id, script, "progress", "START Action: Script `"+action_script.name+"` from Script `"+script.name+"`.");
+									progress_report(session_id, script, "progress", "START Action: Script `"+action_script.name+"` from Script `"+script.name+"`.");
 									const pass_vars: Record<string, string> = {};
 									if (action.arguments.pass_variables) {
 										for(const [name, value] of Object.entries(action.arguments.pass_variables)) {
@@ -488,7 +487,7 @@ export default defineBackground(() => {
 										}
 									}
 									await script_worker(session_id, action_script, pass_vars, false, bot);
-									await progress_report(session_id, script, "progress", "DONE  Action: Script `"+action_script.name+"` from Script `"+script.name+"`.");
+									progress_report(session_id, script, "progress", "DONE  Action: Script `"+action_script.name+"` from Script `"+script.name+"`.");
 								break;
 								}
 								case ActionKind.SET_VARIABLE: {
@@ -544,7 +543,7 @@ export default defineBackground(() => {
 								}
 								case ActionKind.MESSAGE_TYPE: {
 									if (!action.type.message_type) throw new Error("Error in script#" + script.id + ": action.type.message_type is invalid");
-									await progress_report(session_id, script, "progress", "START Action: " + action.type.name);
+									progress_report(session_id, script, "progress", "START Action: " + action.type.name);
 
 									switch (action.type.message_type) {
 										case MessageType.INSERT_TEMPLATE: {
@@ -563,7 +562,7 @@ export default defineBackground(() => {
 											}
 											const result = await template_execute_insert(bot, action.arguments.id as string, insertData, local_variables, lineContext);
 											if (!result.success) {
-												await progress_report(session_id, script, "error", "Script `"+script.name+"` aborted. Action "+action.type.message_type+" failed. "+result.error);
+												progress_report(session_id, script, "error", "Script `"+script.name+"` aborted. Action "+action.type.message_type+" failed. "+result.error);
 												return;
 											}
 											break;
@@ -587,7 +586,7 @@ export default defineBackground(() => {
 											}
 											const result = await bot.sendMessage(action.type.message_type, setAttrData, lineContext);
 											if (!result.success) {
-												await progress_report(session_id, script, "error", "Script `"+script.name+"` aborted. Action "+action.type.message_type+" failed. "+result.error);
+												progress_report(session_id, script, "error", "Script `"+script.name+"` aborted. Action "+action.type.message_type+" failed. "+result.error);
 												return;
 											}
 											break;
@@ -607,7 +606,7 @@ export default defineBackground(() => {
 											}
 											const result = await bot.sendMessage(action.type.message_type, triggerData, lineContext);
 											if (!result.success) {
-												await progress_report(session_id, script, "error", "Script `"+script.name+"` aborted. Action "+action.type.message_type+" failed. "+result.error);
+												progress_report(session_id, script, "error", "Script `"+script.name+"` aborted. Action "+action.type.message_type+" failed. "+result.error);
 												return;
 											}
 											break;
@@ -616,13 +615,13 @@ export default defineBackground(() => {
 										default:
 											throw new Error("ActionKind.MESSAGE_TYPE:" + action.type.message_type + " is not supported");
 									}
-									await progress_report(session_id, script, "progress", "DONE  Action: " + action.type.name);
+									progress_report(session_id, script, "progress", "DONE  Action: " + action.type.name);
 									break;
 								}
 								case ActionKind.NOTIFY: {
 									if (!action.arguments.value) throw new Error("Error in script#" + script.id + ": action.arguments.value is invalid");
 									const text = resolveActionArgument(action.arguments.value ?? "", local_variables);
-									await progress_report(session_id, script, "info", "NOTIFY: " + text);
+									progress_report(session_id, script, "info", "NOTIFY: " + text);
 									try {
 										await browser.notifications.create('notify-' + Date.now(), {
 											type: 'basic',
@@ -639,7 +638,7 @@ export default defineBackground(() => {
 							case ActionKind.PLAY_AUDIO: {
 								let source = resolveActionArgument(action.arguments.source || shared.data.notify_sound_source, local_variables);
 								if (!shared.data.notify_sound_enabled) break;
-								await progress_report(session_id, script, "info", "PLAY_AUDIO: " + source);
+								progress_report(session_id, script, "info", "PLAY_AUDIO: " + source);
 								const source_is_beep = source === "beep";
 								if (!source_is_beep) {
 									source = browser.runtime.getURL(source as any);
@@ -683,7 +682,7 @@ export default defineBackground(() => {
 								const url = resolveActionArgument(action.arguments.url ?? "", local_variables);
 								if (!url) throw new Error("Error in script#" + script.id + ": url is invalid");
 								const newTab = action.arguments.new_tab !== "false";
-								await progress_report(session_id, script, "progress", "Opening URL: " + url + (newTab ? " (new tab)" : ""));
+								progress_report(session_id, script, "progress", "Opening URL: " + url + (newTab ? " (new tab)" : ""));
 								if (newTab) {
 									// TODO: if varname is provided then save created tabId as local variable
 									await browser.tabs.create({ url, active: true });
@@ -699,7 +698,7 @@ export default defineBackground(() => {
 									throw new ExitAllScriptsError();
 								case ActionKind.WAIT: {
 									if (!action.arguments.seconds) throw new Error("Error in script#" + script.id + ": action.arguments.seconds is invalid");
-									await progress_report(session_id, script, "progress", "WAIT: " + action.arguments.seconds + " seconds");
+									progress_report(session_id, script, "progress", "WAIT: " + action.arguments.seconds + " seconds");
 									await new Promise(resolve => setTimeout(resolve, action.arguments.seconds! * 1000));
 									break;
 								}
@@ -752,7 +751,7 @@ export default defineBackground(() => {
 				if (is_main) progress_report(session_id, script, "response", "Script `" + script.name + "` completed. All actions ended successfully.");
 			} catch (error) {
 				if (error instanceof ExitAllScriptsError) {
-					await progress_report(session_id, script, "info", "Script `" + script.name + "` stopped by Exit All.");
+					progress_report(session_id, script, "info", "Script `" + script.name + "` stopped by Exit All.");
 					throw error;
 				}
 				await report_script_issue(session_id, script, "Script execution failed", error);

@@ -447,6 +447,82 @@ export class ScriptingUI {
 	}
 	
 	/**
+	 * Builds a conditions editor with addable/removable "OR group" groups.
+	 * Hints ("AND"/"OR") are shown between the items.
+	 * Returns an object with a get() method.
+	 */
+	build_condition_groups_form(parent: HTMLElement, conditionGroups?: ConditionGroup[]) {
+		const conditionsContainer = create_element(parent, "div", { class: "condition-groups-list" });
+		const groupForms: { elem: HTMLElement, get: () => ConditionGroup, add: (condition?: Condition) => void, isEmpty: () => boolean, orHint?: HTMLElement }[] = [];
+		
+		const updateOrHints = () => {
+			for (let index = 1; index < groupForms.length; index++) {
+				const hint = groupForms[index]!.orHint;
+				if (hint === undefined) continue;
+				hint.style.display = !groupForms[index - 1]!.isEmpty() && !groupForms[index]!.isEmpty() ? "" : "none";
+			}
+		};
+		
+		const removeGroup = (form: (typeof groupForms)[number]) => {
+			const index = groupForms.findIndex(f => f === form);
+			if (index === -1 || groupForms.length <= 1) return;
+			groupForms.splice(index, 1);
+			if (form.orHint) form.orHint.remove();
+			form.elem.remove();
+			if (index === 0 && groupForms[0]!.orHint) {
+				groupForms[0]!.orHint.remove();
+				groupForms[0]!.orHint = undefined;
+			}
+			updateOrHints();
+		};
+		
+		const addGroup = (initialGroup?: ConditionGroup) => {
+			const orHint = groupForms.length > 0 ? create_text_element(conditionsContainer, "div", "OR", { class: "condition-or-hint", style: "font-weight: bold; color: #aaa; margin: 4px 0;" }) : undefined;
+			const groupContainer = create_element(conditionsContainer, "div", { class: "condition-group", style: "position:relative;border:1px solid #777;padding:8px;margin:8px 0;" });
+			const removeGroupBtn = create_text_element(groupContainer, "button", "Remove Group", { class: "float_delete_btn btn-delete fc-b", style: "top: -12px; right: -8px;" });
+			(removeGroupBtn as HTMLButtonElement).addEventListener("click", () => removeGroup(form));
+			const conditionContainer = create_element(groupContainer, "div", { class: "conditions-list" });
+			const conditionForms: { elem: HTMLElement, get: () => Condition }[] = [];
+			
+			const renderConditions = () => {
+				conditionContainer.innerHTML = "";
+				conditionForms.forEach((item, index) => {
+					if (index > 0) {
+						create_text_element(conditionContainer, "div", "AND", { class: "condition-and-hint", style: "font-weight: bold; color: #aaa; margin: 4px 0;" });
+					}
+					conditionContainer.appendChild(item.elem);
+				});
+				updateOrHints();
+			};
+			
+			const form = { elem: groupContainer, orHint: orHint, get: () => ({ conditions: conditionForms.map(item => item.get()) }), isEmpty: () => conditionForms.length === 0, add: (condition?: Condition) => {
+				const conditionForm = this.build_condition_form(conditionContainer, condition, () => {
+					const index = conditionForms.findIndex(item => item.elem === conditionForm.elem);
+					if (index !== -1) conditionForms.splice(index, 1);
+					renderConditions();
+				});
+				conditionForms.push(conditionForm);
+				renderConditions();
+			} };
+			groupForms.push(form);
+			conditionsContainer.appendChild(groupContainer);
+			const addCondBtn = create_text_element(groupContainer, "button", "+ Add Condition", { class:"fc fc-small", style:"margin-top: 1rem;" });
+			(addCondBtn as HTMLButtonElement).addEventListener("click", () => form.add());
+			(initialGroup?.conditions ?? []).forEach(condition => form.add(condition));
+			updateOrHints();
+		};
+		const addGroupBtn = create_text_element(parent, "button", "+ Add OR Group", { class:"fc fc-small", style:"margin-top: 4px; margin-left: .5rem;" });
+		(addGroupBtn as HTMLButtonElement).addEventListener("click", () => addGroup());
+		(conditionGroups ?? []).forEach(group => addGroup(group));
+		if (groupForms.length === 0) addGroup();
+		
+		return {
+			elem: conditionsContainer,
+			get: (): ConditionGroup[] => groupForms.map(f => f.get()),
+		};
+	}
+	
+	/**
 	 * Builds a form for editing a ScriptLine with addable/removable conditions and actions.
 	 * Returns an object with a get() method.
 	 */
@@ -459,33 +535,7 @@ export class ScriptingUI {
 		
 		// Conditions section
 		create_text_element(container, "h5", "Conditions");
-		const conditionsContainer = create_element(container, "div", { class: "condition-groups-list" });
-		const groupForms: { elem: HTMLElement, get: () => ConditionGroup, add: (condition?: Condition) => void }[] = [];
-		const addGroup = (initialGroup?: ConditionGroup) => {
-			const groupContainer = create_element(conditionsContainer, "div", { class: "condition-group", style: "border:1px solid #777;padding:8px;margin:8px 0;" });
-			create_text_element(groupContainer, "strong", groupForms.length === 0 ? "All of these conditions" : "OR group");
-			const conditionContainer = create_element(groupContainer, "div", { class: "conditions-list" });
-			const conditionForms: { elem: HTMLElement, get: () => Condition }[] = [];
-			const form = { elem: groupContainer, get: () => ({ conditions: conditionForms.map(item => item.get()) }), add: (condition?: Condition) => {
-				const conditionForm = this.build_condition_form(conditionContainer, condition, () => {
-					const index = conditionForms.findIndex(item => item.elem === conditionForm.elem);
-					if (index !== -1) conditionForms.splice(index, 1);
-					conditionContainer.innerHTML = "";
-					conditionForms.forEach(item => conditionContainer.appendChild(item.elem));
-				});
-				conditionForms.push(conditionForm);
-				conditionContainer.appendChild(conditionForm.elem);
-			} };
-			groupForms.push(form);
-			conditionsContainer.appendChild(groupContainer);
-			(initialGroup?.conditions ?? []).forEach(condition => form.add(condition));
-		};
-		(initial?.conditionGroups ?? []).forEach(group => addGroup(group));
-		if (groupForms.length === 0) addGroup();
-		const addCondBtn = create_text_element(container, "button", "+ Add Condition", { class:"fc fc-small", style:"margin-top: 1rem;" });
-		(addCondBtn as HTMLButtonElement).addEventListener("click", () => groupForms[groupForms.length - 1]!.add());
-		const addGroupBtn = create_text_element(container, "button", "+ Add OR Group", { class:"fc fc-small", style:"margin-top: 1rem; margin-left: .5rem;" });
-		(addGroupBtn as HTMLButtonElement).addEventListener("click", () => addGroup());
+		const conditionGroupsForm = this.build_condition_groups_form(container, initial?.conditionGroups);
 		
 		// Actions section
 		create_text_element(container, "h5", "Actions");
@@ -527,7 +577,7 @@ export class ScriptingUI {
 		return {
 			get(): ScriptLine {
 				return {
-					conditionGroups: groupForms.map(f => f.get()),
+					conditionGroups: conditionGroupsForm.get(),
 					actions: actionForms.map(f => f.get())
 				};
 			}
@@ -734,27 +784,7 @@ export class ScriptingUI {
 	
 		// Conditions section
 		create_text_element(container, "h4", "Trigger Conditions");
-		const conditionsContainer = create_element(container, "div", { class: "trigger-conditions-list" });
-		const groupForms: { get: () => ConditionGroup, add: (condition?: Condition) => void }[] = [];
-		const addGroup = (initialGroup?: ConditionGroup) => {
-			const groupContainer = create_element(conditionsContainer, "div", { style: "border:1px solid #777;padding:8px;margin:8px 0;" });
-			create_text_element(groupContainer, "strong", groupForms.length === 0 ? "All of these conditions" : "OR group");
-			const conditionForms: ReturnType<typeof this.build_condition_form>[] = [];
-			const group = { get: () => ({ conditions: conditionForms.map(form => form.get()) }), add: (condition?: Condition) => {
-				const conditionForm = this.build_condition_form(groupContainer, condition);
-				conditionForms.push(conditionForm);
-				groupContainer.appendChild(conditionForm.elem);
-			} };
-			groupForms.push(group);
-			conditionsContainer.appendChild(groupContainer);
-			(initialGroup?.conditions ?? []).forEach(condition => group.add(condition));
-		};
-		(initial?.conditionGroups ?? []).forEach(group => addGroup(group));
-		if (groupForms.length === 0) addGroup();
-		const addCondBtn = create_text_element(container, "button", "+ Add Condition");
-		(addCondBtn as HTMLButtonElement).addEventListener("click", () => groupForms[groupForms.length - 1]!.add());
-		const addGroupBtn = create_text_element(container, "button", "+ Add OR Group");
-		(addGroupBtn as HTMLButtonElement).addEventListener("click", () => addGroup());
+		const conditionGroupsForm = this.build_condition_groups_form(container, initial?.conditionGroups);
 		
 		// Script section
 		create_text_element(container, "h4", "Associated Script");
@@ -786,7 +816,7 @@ export class ScriptingUI {
 				script_id: script.id,
 				events: initial?.events ?? [],
 				every: everyInput.value ? parseInt(everyInput.value) : null,
-				conditionGroups: groupForms.map(f => f.get()),
+				conditionGroups: conditionGroupsForm.get(),
 			};
 			(container as any).trigger = trigger;
 		});
