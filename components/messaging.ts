@@ -3,6 +3,7 @@ import type { Logger, ScriptMessageContext } from "@/components/basics";
 export enum MessageType {
 	GET_STATE = 'GET_STATE',
 	BOT_READY = 'BOT_READY',
+	WAKE_UP = 'WAKE_UP',
 	UPDATE_SHARED_DATA = 'UPDATE_SHARED_DATA',
 	RELAY_COMMAND = 'RELAY_COMMAND',
 	GET_BOT_ID = 'GET_BOT_ID',

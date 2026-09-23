@@ -1,4 +1,4 @@
-import { LogFrom, Logger, SharedData, type SharedDataInner, type BotInstance, BotCommander, error_message, BotSelect, type ScriptMessageContext } from "@/components/basics";
+import { LogFrom, Logger, SharedData, type SharedDataInner, type BotInstance, BotCommander, error_message, BotSelect, type ScriptMessageContext, background_check_conditions } from "@/components/basics";
 import { registerMessageHandler, type Message, type MessageResponse, MessageType, withTimeout } from "@/components/messaging";
 import { KEY_SHARED_DATA, APP_NAME } from "@/components/constants";
 import { ActionSetMethod, ActionKind, type Condition, type ConditionGroup, ConditionTargetType, type ForeachContext, type Script, testCondition, conditionType_toString } from "@/components/scripting";
@@ -129,7 +129,7 @@ export default defineBackground(() => {
 						const hostname = message.data.hostname;
 						if (typeof message.data.hostname !== "string") return error_message("Could not determine hostname");
 
-						const bot = COMMANDER.add_bot(tabId, hostname);
+						const bot = COMMANDER.add_bot(BotSelect.BOT_ID, tabId, hostname);
 						return success_message({ bot_id: bot.bot_id });
 					}
 

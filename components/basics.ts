@@ -59,6 +59,7 @@ export function background_check_conditions(frameUrl: string, scriptContext?: Sc
 
 export interface BotInstance {
 	bot_id: number;
+	bot_select: BotSelect;
 	tabId: number;
 	// frameIds: number[]; Idea: instead of sending to all frames, send only to registered frames, to avoid so send to dead frames
 	hostname: string;
@@ -221,7 +222,7 @@ export class BotCommander {
 	}
 
 	// @internal only for background
-	add_bot(tabId: number, hostname: string): BotInstance {
+	add_bot(bot_select: BotSelect, tabId: number, hostname: string): BotInstance {
 		// Check if bot already exists for this tab
 		let botInstance = this.botInstances.find(b => b.tabId === tabId);
 		if (!botInstance) {
@@ -230,6 +231,7 @@ export class BotCommander {
 			const bot_id = this.botInstances.length;
 			botInstance = {
 				bot_id,
+				bot_select,
 				tabId,
 				hostname,
 				is_busy: false,
@@ -403,6 +405,7 @@ export class BotCommander {
 					if (botInstance.is_busy) {
 						throw new Error("Found bot in focused tab:"+focusedTabId+", but it is busy");
 					} else {
+						botInstance.bot_select = BotSelect.ACTIVE_TAB;
 						return botInstance;
 					}
 				}
@@ -412,7 +415,41 @@ export class BotCommander {
 		for (const tabId of this.recentTabIds) {
 			const botInstance = this.botInstances.find(b => b?.tabId === tabId && !b.is_busy);
 			if (botInstance) {
+				botInstance.bot_select = BotSelect.ACTIVE_TAB;
 				return botInstance;
+			}
+		}
+
+		// Ask existing content scripts in every frame to re-register when the
+		// background lost its in-memory bot instances.
+		const wakeTabIds = [
+			...(focusedTabId == null ? [] : [focusedTabId]),
+			...this.recentTabIds,
+		].filter((tabId, index, tabIds) => tabIds.indexOf(tabId) === index);
+		for (const tabId of wakeTabIds) {
+			if (this.botInstances.some(bot => bot?.tabId === tabId)) continue;
+
+			try {
+				const frames = await browser.webNavigation.getAllFrames({ tabId });
+				if (frames === null) continue;
+				await Promise.all(frames.map(frame => browser.tabs.sendMessage(
+					tabId,
+					{ type: MessageType.WAKE_UP, frameId: frame.frameId },
+					{ frameId: frame.frameId },
+				)));
+			} catch (error) {
+				this.LOGGER.debug("Unable to wake tab", tabId, error);
+				continue;
+			}
+
+			const deadline = Date.now() + 5000;
+			while (Date.now() < deadline) {
+				const botInstance = this.botInstances.find(bot => bot?.tabId === tabId && !bot.is_busy);
+				if (botInstance) {
+					botInstance.bot_select = BotSelect.ACTIVE_TAB;
+					return botInstance;
+				}
+				await sleep(100);
 			}
 		}
 

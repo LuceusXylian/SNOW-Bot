@@ -39,6 +39,26 @@ class BackgroundMessageHandler {
 		this.bot_id = bot_id;
 	}
 
+	private async wakeUp(): Promise<MessageResponse<any>> {
+		const hostname = location.hostname ? location.hostname : location.protocol;
+		const response = await sendMessage<any>(LOGGER, {
+			type: MessageType.GET_BOT_ID,
+			data: { hostname },
+		});
+		if (!response.success || typeof response.data?.bot_id !== "number") {
+			return error_message("Failed to register bot during wake up");
+		}
+
+		this.bot_id = response.data.bot_id;
+		const readyResponse = await sendMessage(LOGGER, {
+			type: MessageType.BOT_READY,
+			data: { bot_id: this.bot_id, href: location.href },
+		});
+		return readyResponse.success
+			? success_message({ bot_id: this.bot_id, acknowledged: true })
+			: error_message("Failed to notify background that bot is ready");
+	}
+
 	private getForeachRoot(selector: string, index: string): HTMLElement | null {
 		const cached = this.foreach_element_cache?.get(selector);
 		if (!cached) {
@@ -57,6 +77,10 @@ class BackgroundMessageHandler {
 		LOGGER.debug(`frameId:${(message as any).frameId} | ${document.title} | Received message: ${message.type}`, message);
 	
 		try {
+			if (message.type === MessageType.WAKE_UP) {
+				return await this.wakeUp();
+			}
+
 			if (message.type === MessageType.UPDATE_SHARED_DATA) {
 				// Handle active state change
 				const { active } = message.data || {};
