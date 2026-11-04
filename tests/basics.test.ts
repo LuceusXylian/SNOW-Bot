@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { success_message, error_message, SharedData, background_check_conditions, migrateScriptingData } from '../components/basics';
+import { success_message, error_message, SharedData, background_check_conditions, migrateScriptingData, BotCommander, BotSelect, LogFrom, Logger } from '../components/basics';
 import { withTimeout } from '../components/messaging';
 import { DEFAULT_ACTIVE, DEFAULT_ALLOW_PROMPT, DEFAULT_PASTE_CLEANER_ENABLED } from '../components/constants';
 import { ConditionType, ConditionTargetType } from '../components/scripting';
@@ -14,6 +14,19 @@ describe('basics utilities', () => {
   it('error_message returns error payload', () => {
     const payload = error_message('boom');
     expect(payload).toEqual({ success: false, error: 'boom' });
+  });
+
+  it('BotCommander exposes serializable bot diagnostics', () => {
+    const commander = new BotCommander(new Logger(LogFrom.background));
+    commander.add_bot(BotSelect.BOT_ID, 17, 'example.com');
+
+    expect(commander.getBotDiagnostics()).toEqual([{
+      bot_id: 0,
+      bot_select: BotSelect.BOT_ID,
+      tabId: 17,
+      hostname: 'example.com',
+      is_busy: false,
+    }]);
   });
 
   it('SharedData defaults are applied', () => {

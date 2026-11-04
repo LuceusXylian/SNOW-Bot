@@ -7,6 +7,38 @@ import { play_audio } from "@/components/client";
 const LOGGER = new Logger(LogFrom.background);
 LOGGER.debug("start");
 
+const MCP_PORT_NAME = "snow-bot-mcp";
+const MCP_BRIDGE_URL = "ws://127.0.0.1:45127";
+const MCP_PROTOCOL_VERSION = "2024-11-05";
+const MCP_TOOLS = [
+	{
+		name: "get_extension_debug_data",
+		description: "Get extension identity, current shared configuration, and recent background logs.",
+		inputSchema: { type: "object", properties: {}, additionalProperties: false },
+	},
+	{
+		name: "get_current_bots",
+		description: "Get the currently registered content-script bots and their tab assignments.",
+		inputSchema: { type: "object", properties: {}, additionalProperties: false },
+	},
+	{
+		name: "get_active_tabs",
+		description: "Get active tabs in all windows, including every frame ID, parent frame ID, and frame URL.",
+		inputSchema: { type: "object", properties: {}, additionalProperties: false },
+	},
+];
+
+type McpRequest = {
+	jsonrpc?: string;
+	id?: string | number;
+	method?: string;
+	params?: Record<string, any>;
+};
+
+function mcpError(id: string | number, code: number, message: string) {
+	return { jsonrpc: "2.0", id, error: { code, message } };
+}
+
 // Initialize shared data from localStorage or use defaults
 async function initializeSharedData(COMMANDER: BotCommander): Promise<SharedData> {
 	await LOGGER.init_background();
@@ -70,6 +102,137 @@ export default defineBackground(() => {
 	browser.tabs.onRemoved.addListener((tabId) => {
 		COMMANDER.forgetTab(tabId);
 	});
+
+	async function handleMcpRequest(request: McpRequest): Promise<Record<string, unknown> | undefined> {
+		if (request?.jsonrpc !== "2.0" || typeof request.method !== "string") {
+			return request?.id === undefined ? undefined : mcpError(request.id, -32600, "Invalid JSON-RPC request");
+		}
+		if (request.method === "notifications/initialized" || request.id === undefined) return undefined;
+
+		try {
+			let result: unknown;
+			switch (request.method) {
+				case "initialize":
+					result = {
+						protocolVersion: MCP_PROTOCOL_VERSION,
+						capabilities: { tools: {} },
+						serverInfo: {
+							name: "snow-bot",
+							version: browser.runtime.getManifest().version,
+						},
+					};
+					break;
+				case "ping":
+					result = {};
+					break;
+				case "tools/list":
+					result = { tools: MCP_TOOLS };
+					break;
+				case "tools/call": {
+					const currentShared = await sharedReady;
+					const toolName = request.params?.name;
+					if (typeof toolName !== "string") return mcpError(request.id, -32602, "Missing tool name");
+
+					let data: unknown;
+					switch (toolName) {
+						case "get_extension_debug_data":
+							data = {
+								extension: {
+									id: browser.runtime.id,
+									version: browser.runtime.getManifest().version,
+								},
+								sharedData: currentShared.export(),
+								recentLogs: LOGGER.log_array,
+							};
+							break;
+						case "get_current_bots":
+							data = COMMANDER.getBotDiagnostics();
+							break;
+						case "get_active_tabs": {
+							const tabs = await browser.tabs.query({ active: true });
+							data = await Promise.all(tabs.map(async (tab) => {
+								let frames: Array<{ frameId: number; parentFrameId: number; url: string }> = [];
+								let frameError: string | undefined;
+								if (tab.id !== undefined) {
+									try {
+										frames = (await browser.webNavigation.getAllFrames({ tabId: tab.id }) ?? []).map((frame) => ({
+											frameId: frame.frameId,
+											parentFrameId: frame.parentFrameId,
+											url: frame.url,
+										}));
+									} catch (error) {
+										frameError = error instanceof Error ? error.message : String(error);
+									}
+								}
+								return {
+									tabId: tab.id,
+									windowId: tab.windowId,
+									title: tab.title,
+									url: tab.url,
+									frames,
+									...(frameError ? { frameError } : {}),
+								};
+							}));
+							break;
+						}
+					default:
+						return mcpError(request.id, -32602, `Unknown tool: ${toolName}`);
+				}
+
+				result = {
+					content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
+					isError: false,
+				};
+				break;
+			}
+			default:
+				return mcpError(request.id, -32601, `Method not found: ${request.method}`);
+		}
+
+		return { jsonrpc: "2.0", id: request.id, result };
+	} catch (error) {
+		return mcpError(request.id, -32603, error instanceof Error ? error.message : String(error));
+	}
+}
+
+	browser.runtime.onConnectExternal.addListener((port) => {
+		if (port.name !== MCP_PORT_NAME) return;
+
+		const manifest = browser.runtime.getManifest() as unknown as {
+			externally_connectable?: { ids?: string[] };
+		};
+		const allowedClientIds = manifest.externally_connectable?.ids ?? [];
+		if (!port.sender?.id || !allowedClientIds.includes(port.sender.id)) {
+			port.disconnect();
+			return;
+		}
+
+		port.onMessage.addListener(async (request: McpRequest) => {
+			const response = await handleMcpRequest(request);
+			if (response) port.postMessage(response);
+		});
+	});
+
+	function connectMcpLocalBridge() {
+		const socket = new WebSocket(MCP_BRIDGE_URL);
+		socket.addEventListener("open", () => {
+			socket.send(JSON.stringify({ type: "hello", extensionId: browser.runtime.id }));
+		});
+		socket.addEventListener("message", async (event) => {
+			if (typeof event.data !== "string") return;
+			let request: McpRequest;
+			try {
+				request = JSON.parse(event.data);
+			} catch {
+				return;
+			}
+			const response = await handleMcpRequest(request);
+			if (response && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(response));
+		});
+		socket.addEventListener("close", () => setTimeout(connectMcpLocalBridge, 10000));
+		socket.addEventListener("error", () => socket.close());
+	}
+	connectMcpLocalBridge();
 
 	async function template_execute_insert(_bot: BotInstance|undefined, template_id: string, options: Object, local_variables: Record<string, string>, message_context?: ScriptMessageContext) {
 		const bot = _bot ?? await COMMANDER.getBotFocus();

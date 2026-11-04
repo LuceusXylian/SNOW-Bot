@@ -341,6 +341,16 @@ export class BotCommander {
 		this.recentTabIds = this.recentTabIds.filter(id => id !== tabId);
 	}
 
+	getBotDiagnostics() {
+		return this.botInstances.filter((bot): bot is BotInstance => bot !== undefined).map(({ bot_id, bot_select, tabId, hostname, is_busy }) => ({
+			bot_id,
+			bot_select,
+			tabId,
+			hostname,
+			is_busy,
+		}));
+	}
+
 	// @internal only for background
 	set_busy(bot_id: number, is_busy: boolean): BotInstance {
 		this.botInstances[bot_id]!.is_busy = is_busy;
