@@ -33,7 +33,7 @@ function open_new_tab(extra_query_string: string, hash: string) {
 
 	const open_documentation = document.getElementById("open_documentation")!;
 	open_documentation.addEventListener("click", () => {
-		window.open("documentation.html", '_blank');
+		window.open("docs/index.html", "_blank");
 	});
 })();
 

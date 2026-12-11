@@ -5,16 +5,17 @@
   "version": "1.3.0",
   "type": "module",
   "scripts": {
-    "dev": "wxt -b firefox",
-    "dev:firefox": "wxt -b firefox",
-    "dev:chrome": "wxt",
-    "dev:win_chrome": "wxt -b win_chrome",
-    "build": "wxt build",
-    "build:firefox": "wxt build -b firefox",
-    "build:chrome": "wxt build",
-    "zip": "wxt zip -b firefox && wxt zip -b chrome",
-    "zip:firefox": "wxt zip -b firefox",
-    "zip:chrome": "wxt zip -b chrome",
+    "dev": "node scripts/build-docs.mjs && wxt -b firefox",
+    "dev:firefox": "node scripts/build-docs.mjs && wxt -b firefox",
+    "dev:chrome": "node scripts/build-docs.mjs && wxt",
+    "dev:win_chrome": "node scripts/build-docs.mjs && wxt -b win_chrome",
+    "build": "node scripts/build-docs.mjs && wxt build",
+    "build:firefox": "node scripts/build-docs.mjs && wxt build -b firefox",
+    "build:chrome": "node scripts/build-docs.mjs && wxt build",
+    "zip": "node scripts/build-docs.mjs && wxt zip -b firefox && wxt zip -b chrome",
+    "zip:firefox": "node scripts/build-docs.mjs && wxt zip -b firefox",
+    "zip:chrome": "node scripts/build-docs.mjs && wxt zip -b chrome",
+    "docs:build": "node scripts/build-docs.mjs",
     "mcp:start": "node scripts/mcp-server.mjs",
     "compile": "tsc --noEmit",
     "test": "vitest",
@@ -23,11 +24,11 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "jsdom": "^30.0.1",
+    "jsdom": "^30.1.3",
     "typescript": "^7.0.2",
-    "vitest": "^4.1.10",
-    "ws": "^8.22.1",
-    "wxt": "^0.21.3"
+    "vitest": "^4.1.12",
+    "ws": "^8.23.1",
+    "wxt": "^0.21.5"
   },
   "packageManager": "pnpm@12.3.4+sha512.961aa41fb077da3a04a441d9f8e15ebc0c96da8ef710b2eb67bf9ee7cb0610eabd48f1fd85f51cffe73846785fa0f87c56a3a872a1d893f8446741b5cce45457"
 }

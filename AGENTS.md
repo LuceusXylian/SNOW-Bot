@@ -2,6 +2,13 @@
 
 SNOW Bot is a browser extension built with the WXT framework. It uses `@wxt-dev/runtime` for message passing between the popup, background, and content scripts.
 
+## Documentation
+
+- The user and developer documentation lives in `docs/` and is built with Zensical.
+- Before changing a feature, read the relevant documentation so the implementation and its described behavior stay aligned.
+- After implementing code changes, update the relevant documentation in `docs/` before considering the work complete.
+- Run `pnpm docs:build` to validate documentation changes. The generated `public/docs/` site is packaged into the extension; do not edit generated files.
+
 ## Key principles for agents
 
 - Keep changes minimal and focused.
@@ -27,6 +34,7 @@ SNOW Bot is a browser extension built with the WXT framework. It uses `@wxt-dev/
         - `scripting_ui.ts`
     - `background.ts`
     - `content.ts`
+- `docs/` — Zensical source pages for users and developers
 - `public/`
 
 ## Architecture overview

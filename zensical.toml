@@ -1,0 +1,33 @@
+[project]
+site_name = "SNOW Bot"
+site_description = "User and developer documentation for the SNOW Bot browser extension."
+docs_dir = "docs"
+site_dir = "public/docs"
+use_directory_urls = false
+
+nav = [
+  { "User Guide" = "index.md" },
+  { "Templates" = "templates.md" },
+  { "Scripts" = "scripts.md" },
+  { "Triggers and Button Grid" = "automation.md" },
+  { "Settings and Variables" = "settings.md" },
+  { "Troubleshooting" = "troubleshooting.md" },
+  { "Developer Guide" = "development.md" },
+]
+
+[project.theme]
+variant = "classic"
+custom_dir = "docs-theme"
+language = "en"
+font = false
+features = [
+  "navigation.sections",
+  "navigation.indexes",
+  "content.code.copy",
+]
+
+[project.plugins.search]
+lang = "en"
+
+[project.extra]
+generator = false

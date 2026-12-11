@@ -1,6 +1,21 @@
 # SNOW-Bot
 Browser automation assistant for form filling, scriptable workflows, and task automation.
 
+The [documentation](docs/index.md) covers user workflows, scripting, triggers, settings, and development. It is built with Zensical and packaged with the browser extension.
+
+## Development setup
+
+- Install Node.js and pnpm (see the requirements below).
+- Install Python 3 and the documentation dependencies with `python -m pip install -r requirements-docs.txt` (on Windows, use `py -m pip install -r requirements-docs.txt`).
+- Install project dependencies with `pnpm install`.
+- Run `pnpm dev` or `pnpm build`. Both commands build the Zensical site into the extension before running WXT.
+
+To preview the docs locally, run `pnpm docs:build` and serve the generated `public/docs/` directory with a local static-file server.
+
+Required tools:
+- Node.js: https://nodejs.org/en/download/current
+- pnpm: https://pnpm.io/installation
+- Python 3: https://www.python.org/downloads/
 
 ## Features
 - Toggle active state
