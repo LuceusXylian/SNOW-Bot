@@ -3,6 +3,7 @@ import { registerMessageHandler, type Message, type MessageResponse, MessageType
 import { KEY_SHARED_DATA, APP_NAME, SCRIPTING_VERSION } from "@/components/constants";
 import { ActionSetMethod, ActionKind, type Action, type ActionArguments, type Condition, type ConditionGroup, ConditionTargetType, ConditionType, type ForeachContext, type FunctionArgument, type Script, type ScriptLine, SCRIPTING_ACTIONS_TYPES, parseScriptObject, parseScriptReturnValue, testCondition, conditionType_toString } from "@/components/scripting";
 import { play_audio } from "@/components/client";
+import { createPageLoadWaiter, navigateTabAndWait, openUrlInNewTabAndWait } from "@/components/page-navigation";
 
 const LOGGER = new Logger(LogFrom.background);
 LOGGER.debug("start");
@@ -890,45 +891,6 @@ export default defineBackground(() => {
 			return parseScriptReturnValue(serialized, name);
 		}
 
-		function createPageLoadWaiter(tabId: number, previousUrl: string) {
-			let navigationStarted = false;
-			let finished = false;
-			let resolvePromise: () => void = () => {};
-			let rejectPromise: (error: Error) => void = () => {};
-			const promise = new Promise<void>((resolve, reject) => {
-				resolvePromise = resolve;
-				rejectPromise = reject;
-			});
-
-			const finish = (error?: Error) => {
-				if (finished) return;
-				finished = true;
-				clearTimeout(timeoutId);
-				browser.tabs.onUpdated.removeListener(onUpdated);
-				if (error) rejectPromise(error);
-				else resolvePromise();
-			};
-			const observe = (status?: string, url?: string) => {
-				if (status === "loading" || (url !== undefined && url !== previousUrl)) {
-					navigationStarted = true;
-				}
-				if (navigationStarted && status === "complete") finish();
-			};
-			const onUpdated = (updatedTabId: number, changeInfo: { status?: string; url?: string }, tab: { url?: string }) => {
-				if (updatedTabId === tabId) observe(changeInfo.status, changeInfo.url ?? tab.url);
-			};
-			const timeoutId = setTimeout(() => {
-				finish(new Error(`Timed out waiting for tab ${tabId} to finish loading`));
-			}, 30000);
-			browser.tabs.onUpdated.addListener(onUpdated);
-
-			return {
-				promise,
-				check: (tab: { status?: string; url?: string }) => observe(tab.status, tab.url),
-				cancel: () => finish(),
-			};
-		}
-
 		// pass_variables become local_variables
 		async function script_worker(session_id: number|null, script: Script, pass_variables: Record<string, string>, is_main: boolean, bot?: BotInstance, foreach_context?: ForeachContext) {
 			try {
@@ -1085,7 +1047,7 @@ export default defineBackground(() => {
 									const element_selector = resolveActionArgument(action.arguments.element_selector ?? "", local_variables);
 									if (!element_selector) throw new Error("Element selector is invalid");
 									const previousUrl = await bot.getUrl();
-									const waiter = createPageLoadWaiter(bot.tabId, previousUrl);
+									const waiter = createPageLoadWaiter(browser.tabs.onUpdated, bot.tabId, previousUrl);
 									try {
 										const response = await withTimeout(
 											bot.sendMessage(MessageType.TRIGGER_ELEMENT_EVENT, {
@@ -1097,6 +1059,7 @@ export default defineBackground(() => {
 										);
 										if (!response.success) throw new Error(`Failed to click ${element_selector}: ${response.error}`);
 										await waiter.promise;
+										bot = await COMMANDER.waitForTabBot(bot.tabId);
 									} catch (error) {
 										waiter.cancel();
 										throw error;
@@ -1246,20 +1209,23 @@ export default defineBackground(() => {
 								const newTab = action.arguments.new_tab !== "false";
 								progress_report(session_id, script, "progress", "Opening URL: " + url + (newTab ? " (new tab)" : ""));
 								if (newTab) {
-									// TODO: if varname is provided then save created tabId as local variable
-									await browser.tabs.create({ url, active: true });
+									const tabId = await openUrlInNewTabAndWait(
+										browser.tabs,
+										(tabId, properties) => browser.tabs.update(tabId, properties),
+										url,
+									);
+									bot = await COMMANDER.waitForTabBot(tabId);
 								} else {
 									bot = bot ?? await COMMANDER.getBotFocus();
 									const previousUrl = await bot.getUrl();
-									const waiter = createPageLoadWaiter(bot.tabId, previousUrl);
-									try {
-										const updatedTab = await browser.tabs.update(bot.tabId, { url });
-										if (updatedTab) waiter.check(updatedTab);
-										await waiter.promise;
-									} catch (error) {
-										waiter.cancel();
-										throw error;
-									}
+									await navigateTabAndWait(
+										browser.tabs.onUpdated,
+										(tabId, properties) => browser.tabs.update(tabId, properties),
+										bot.tabId,
+										previousUrl,
+										url,
+									);
+									bot = await COMMANDER.waitForTabBot(bot.tabId);
 								}
 								break;
 								}

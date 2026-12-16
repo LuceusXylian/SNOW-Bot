@@ -21,10 +21,10 @@ The action editor provides:
 - **Create Object**, **Set Object Property**, and **Return Object** — build a local string-valued object; Return Object ends the current script and returns an object (or array of objects) to the Chat view as a table card.
 - **SetElementAttribute** — set an element attribute or form-control value.
 - **TriggerElementEvent** — dispatch an event on matching page elements.
-- **Click and Wait for Navigation** — dispatch a click event on a selected element and wait for the active tab to finish loading.
+- **Click and Wait for Navigation** — dispatch a click event, wait for the active tab to finish loading, and wait for its content bot to reconnect before continuing.
 - **Notification**, **Play Audio**, and **Wait** — notify, play a sound, or pause execution.
 - **Execute Per Element** — run a script for each element matching a selector.
-- **Open URL** — navigate to a URL or open it in a new tab. Navigation in the current tab waits for the page load to complete.
+- **Open URL** — navigate to a URL or open it in a new tab. The action waits for the page load and content bot to reconnect before continuing.
 - **Exit current Script** and **Exit all Scripts** — stop the current script level or the entire nested execution.
 
 The available fields depend on the selected action. Select an existing script or template when an action offers a saved-item selector.
