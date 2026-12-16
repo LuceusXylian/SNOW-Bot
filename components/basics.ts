@@ -520,6 +520,7 @@ export class BotCommander {
 				promises.push(p);
 			}
 		}
+		if (promises.length === 0) return success_message({});
 		return await Promise.any(promises);
 	}
 }

@@ -29,6 +29,7 @@ it("exposes diagnostics tools and forwards calls to the browser bridge", async (
 	const client = new Client({ name: "mcp-bridge-test", version: "1.0.0" });
 	let extension;
 	let serverOutput = "";
+	const toolCalls = [];
 
 	try {
 		await new Promise((resolveReady, rejectReady) => {
@@ -62,6 +63,7 @@ it("exposes diagnostics tools and forwards calls to the browser bridge", async (
 				const message = JSON.parse(rawMessage.toString());
 				if (message.type === "ready") resolveReady();
 				else if (message.id !== undefined) {
+					if (message.method === "tools/call") toolCalls.push(message.params);
 					const result = message.method === "tools/call"
 						? { content: [{ type: "text", text: "[]" }], isError: false }
 						: {};
@@ -75,10 +77,22 @@ it("exposes diagnostics tools and forwards calls to the browser bridge", async (
 			"get_extension_debug_data",
 			"get_current_bots",
 			"get_active_tabs",
+			"get_script_authoring_guide",
+			"list_scripts",
+			"get_script",
+			"list_templates",
+			"save_script",
+			"delete_script",
+			"inspect_active_page",
 		]);
 
 		const result = await client.callTool({ name: "get_current_bots", arguments: {} });
 		expect(result.content).toEqual([{ type: "text", text: "[]" }]);
+
+		const script = { name: "Example", lines: [{ conditionGroups: [], actions: [] }] };
+		await client.callTool({ name: "save_script", arguments: { script } });
+		expect(toolCalls.at(-1)).toEqual({ name: "save_script", arguments: { script } });
+		expect(listed.tools.find((tool) => tool.name === "delete_script").annotations.destructiveHint).toBe(true);
 	} finally {
 		if (extension?.readyState === WebSocket.OPEN) extension.close();
 		await client.close();

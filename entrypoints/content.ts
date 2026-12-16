@@ -93,6 +93,14 @@ class BackgroundMessageHandler {
 				return error_message("Invalid active value");
 			}
 
+			if (message.type === MessageType.INSPECT_PAGE) {
+				const requestedLimit = message.data?.max_elements ?? 50;
+				if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 100) {
+					return error_message("max_elements must be an integer between 1 and 100");
+				}
+				return success_message(inspectPage(requestedLimit, element => this.generateSelector(element as HTMLElement)));
+			}
+
 			// check if bot is enabled before any bot action
 			if(!this.shared.data.active) return error_message("Bot is disabled");
 
@@ -652,6 +660,46 @@ class BackgroundMessageHandler {
 
 		return parts.join(' > ');
 	}
+}
+
+function inspectPage(maxElements: number, selectorFor: (element: Element) => string) {
+	function compactText(element: Element, limit = 160): string {
+		return (element.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
+	}
+
+	const headings = Array.from(document.querySelectorAll("h1, h2, h3, h4, h5, h6"))
+		.slice(0, 20)
+		.map(element => ({
+			tag: element.tagName.toLowerCase(),
+			text: compactText(element),
+			selector: selectorFor(element),
+		}));
+	const controls = Array.from(document.querySelectorAll("input, textarea, select, button, [role='button']"))
+		.slice(0, maxElements)
+		.map(element => {
+			const label = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
+				? Array.from(element.labels ?? []).map(labelElement => compactText(labelElement)).filter(Boolean).join(" ")
+				: "";
+			return {
+				tag: element.tagName.toLowerCase(),
+				type: element.getAttribute("type") ?? undefined,
+				name: element.getAttribute("name") ?? undefined,
+				id: element.id || undefined,
+				label: label || undefined,
+				placeholder: element.getAttribute("placeholder") ?? undefined,
+				ariaLabel: element.getAttribute("aria-label") ?? undefined,
+				text: compactText(element),
+				disabled: element.hasAttribute("disabled"),
+				selector: selectorFor(element),
+			};
+		});
+
+	return {
+		url: location.href,
+		title: document.title,
+		headings,
+		controls,
+	};
 }
 
 function normalizeText(text: string): string {

@@ -1,7 +1,7 @@
 import { LogFrom, Logger, SharedData, type SharedDataInner, type BotInstance, BotCommander, error_message, BotSelect, type ScriptMessageContext, background_check_conditions } from "@/components/basics";
 import { registerMessageHandler, type Message, type MessageResponse, MessageType, withTimeout } from "@/components/messaging";
-import { KEY_SHARED_DATA, APP_NAME } from "@/components/constants";
-import { ActionSetMethod, ActionKind, type Condition, type ConditionGroup, ConditionTargetType, type ForeachContext, type Script, testCondition, conditionType_toString } from "@/components/scripting";
+import { KEY_SHARED_DATA, APP_NAME, SCRIPTING_VERSION } from "@/components/constants";
+import { ActionSetMethod, ActionKind, type Action, type ActionArguments, type Condition, type ConditionGroup, ConditionTargetType, ConditionType, type ForeachContext, type FunctionArgument, type Script, type ScriptLine, SCRIPTING_ACTIONS_TYPES, parseScriptObject, parseScriptReturnValue, testCondition, conditionType_toString } from "@/components/scripting";
 import { play_audio } from "@/components/client";
 
 const LOGGER = new Logger(LogFrom.background);
@@ -26,6 +26,72 @@ const MCP_TOOLS = [
 		description: "Get active tabs in all windows, including every frame ID, parent frame ID, and frame URL.",
 		inputSchema: { type: "object", properties: {}, additionalProperties: false },
 	},
+	{
+		name: "get_script_authoring_guide",
+		description: "Get the supported SNOW Bot script format, condition enums, and action types. Scripts saved by MCP are not run automatically.",
+		inputSchema: { type: "object", properties: {}, additionalProperties: false },
+	},
+	{
+		name: "list_scripts",
+		description: "List saved script IDs, names, versions, and hidden status.",
+		inputSchema: { type: "object", properties: {}, additionalProperties: false },
+	},
+	{
+		name: "get_script",
+		description: "Get a saved SNOW Bot script by ID, including its lines and actions.",
+		inputSchema: {
+			type: "object",
+			properties: { script_id: { type: "string", minLength: 1 } },
+			required: ["script_id"],
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "list_templates",
+		description: "List saved template IDs and names for use by InsertTemplate script actions.",
+		inputSchema: { type: "object", properties: {}, additionalProperties: false },
+	},
+	{
+		name: "save_script",
+		description: "Create or update a SNOW Bot script with name and lines [{ conditionGroups: [{ conditions: [...] }], actions: [{ type, arguments }] }]. Use get_script_authoring_guide for enum values and action argument requirements. Omit id to create; saving never executes it.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				script: {
+					type: "object",
+					properties: {
+						id: { type: "string" },
+						name: { type: "string" },
+						hide: { type: "boolean" },
+						function_arguments: { type: "array", items: { type: "object" } },
+						lines: { type: "array", items: { type: "object" } },
+					},
+					required: ["name", "lines"],
+				},
+			},
+			required: ["script"],
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "delete_script",
+		description: "Delete a saved SNOW Bot script by ID.",
+		inputSchema: {
+			type: "object",
+			properties: { script_id: { type: "string", minLength: 1 } },
+			required: ["script_id"],
+			additionalProperties: false,
+		},
+	},
+	{
+		name: "inspect_active_page",
+		description: "Read a bounded snapshot of headings and interactive-element metadata from the focused active tab. Does not read field values or change the page.",
+		inputSchema: {
+			type: "object",
+			properties: { max_elements: { type: "integer", minimum: 1, maximum: 100 } },
+			additionalProperties: false,
+		},
+	},
 ];
 
 type McpRequest = {
@@ -37,6 +103,139 @@ type McpRequest = {
 
 function mcpError(id: string | number, code: number, message: string) {
 	return { jsonrpc: "2.0", id, error: { code, message } };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizeScriptLines(value: unknown): ScriptLine[] {
+	if (!Array.isArray(value)) throw new Error("script.lines must be an array");
+	return value.map((line, lineIndex) => {
+		if (!isRecord(line) || !Array.isArray(line.conditionGroups) || !Array.isArray(line.actions)) {
+			throw new Error(`script.lines[${lineIndex}] must include conditionGroups and actions arrays`);
+		}
+		const conditionGroups: ConditionGroup[] = line.conditionGroups.map((group, groupIndex) => {
+			if (!isRecord(group) || !Array.isArray(group.conditions)) {
+				throw new Error(`script.lines[${lineIndex}].conditionGroups[${groupIndex}].conditions must be an array`);
+			}
+			const conditions: Condition[] = group.conditions.map((condition, conditionIndex) => {
+				if (!isRecord(condition) || !isRecord(condition.target)
+					|| typeof condition.type !== "number" || !Number.isInteger(condition.type) || condition.type < 0 || condition.type > 5
+					|| typeof condition.string_value !== "string"
+					|| typeof condition.target.target_type !== "number" || !Number.isInteger(condition.target.target_type)
+					|| condition.target.target_type < 0 || condition.target.target_type > 4) {
+					throw new Error(`Invalid condition at script.lines[${lineIndex}].conditionGroups[${groupIndex}].conditions[${conditionIndex}]`);
+				}
+				const target = condition.target;
+				if (["element_selector", "attribute", "variable_scope", "variable_name"].some(key => target[key] !== undefined && typeof target[key] !== "string")) {
+					throw new Error(`Condition target fields must be strings at script.lines[${lineIndex}].conditionGroups[${groupIndex}].conditions[${conditionIndex}]`);
+				}
+				if ((condition.target.target_type === ConditionTargetType.ELEMENT || condition.target.target_type === ConditionTargetType.ELEMENT_ATTRIBUTE)
+					&& !target.element_selector) {
+					throw new Error(`Element conditions require element_selector at script.lines[${lineIndex}].conditionGroups[${groupIndex}].conditions[${conditionIndex}]`);
+				}
+				if (condition.target.target_type === ConditionTargetType.ELEMENT_ATTRIBUTE && !target.attribute) {
+					throw new Error(`Element attribute conditions require attribute at script.lines[${lineIndex}].conditionGroups[${groupIndex}].conditions[${conditionIndex}]`);
+				}
+				if (condition.target.target_type === ConditionTargetType.VARIABLE && (!target.variable_scope || !target.variable_name)) {
+					throw new Error(`Variable conditions require variable_scope and variable_name at script.lines[${lineIndex}].conditionGroups[${groupIndex}].conditions[${conditionIndex}]`);
+				}
+				return {
+					target: {
+						target_type: condition.target.target_type as ConditionTargetType,
+						...(typeof target.element_selector === "string" ? { element_selector: target.element_selector } : {}),
+						...(typeof target.attribute === "string" ? { attribute: target.attribute } : {}),
+						...(typeof target.variable_scope === "string" ? { variable_scope: target.variable_scope } : {}),
+						...(typeof target.variable_name === "string" ? { variable_name: target.variable_name } : {}),
+					},
+					type: condition.type as ConditionType,
+					string_value: condition.string_value,
+				};
+			});
+			return { conditions };
+		});
+		const actions: Action[] = line.actions.map((action, actionIndex) => {
+			if (!isRecord(action)) {
+				throw new Error(`Invalid action at script.lines[${lineIndex}].actions[${actionIndex}]`);
+			}
+			const actionTypeInput = action.type;
+			const actionArgumentsInput = action.arguments;
+			if (!isRecord(actionTypeInput) || !isRecord(actionArgumentsInput)
+				|| typeof actionTypeInput.name !== "string" || typeof actionTypeInput.kind !== "number" || !Number.isInteger(actionTypeInput.kind)) {
+				throw new Error(`Invalid action at script.lines[${lineIndex}].actions[${actionIndex}]`);
+			}
+			const actionType = SCRIPTING_ACTIONS_TYPES.find(type => type.name === actionTypeInput.name && type.kind === actionTypeInput.kind);
+			if (!actionType) throw new Error(`Unsupported action type "${actionTypeInput.name}"`);
+
+			const arguments_: ActionArguments = {};
+			for (const [key, argument] of Object.entries(actionArgumentsInput)) {
+				if (key === "pass_variables" && isRecord(argument)) {
+					const passVariables: Record<string, string> = {};
+					for (const [name, value] of Object.entries(argument)) {
+						if (typeof value !== "string") throw new Error("Action pass_variables values must be strings");
+						passVariables[name] = value;
+					}
+					arguments_[key] = passVariables;
+					continue;
+				}
+				if (typeof argument !== "string" && typeof argument !== "number" && typeof argument !== "boolean") {
+					throw new Error(`Action argument "${key}" must be a string, number, or boolean`);
+				}
+				arguments_[key] = argument;
+			}
+			for (const definition of actionType.available_arguments) {
+				const argument = arguments_[definition.argument];
+				if (definition.required && (argument === undefined || argument === "")) {
+					throw new Error(`Action "${actionType.name}" requires argument "${definition.argument}"`);
+				}
+			}
+			return { type: actionType, arguments: arguments_ };
+		});
+		return { conditionGroups, actions };
+	});
+}
+
+function normalizeFunctionArguments(value: unknown): FunctionArgument[] {
+	if (!Array.isArray(value)) throw new Error("script.function_arguments must be an array");
+	return value.map((argument, index) => {
+		if (!isRecord(argument) || typeof argument.question !== "string" || typeof argument.varname !== "string") {
+			throw new Error(`Invalid function argument at script.function_arguments[${index}]`);
+		}
+		const type = argument.type ?? "text";
+		const varvalue = argument.varvalue ?? "";
+		const delimiters = argument.delimiters ?? [];
+		const optional = argument.optional ?? false;
+		const trim = argument.trim ?? false;
+		if (typeof type !== "string" || typeof varvalue !== "string"
+			|| !Array.isArray(delimiters) || !delimiters.every(delimiter => typeof delimiter === "string")
+			|| typeof optional !== "boolean" || typeof trim !== "boolean") {
+			throw new Error(`Invalid function argument fields at script.function_arguments[${index}]`);
+		}
+		return { question: argument.question, varname: argument.varname, varvalue, type, delimiters, optional, trim };
+	});
+}
+
+function normalizeScript(value: unknown, existingScripts: Script[]): Script {
+	if (!isRecord(value)) throw new Error("script must be an object");
+	if (typeof value.name !== "string" || value.name.trim().length === 0 || value.name.includes(" ")) {
+		throw new Error("script.name must be a non-empty name without spaces");
+	}
+	const id = value.id === undefined ? crypto.randomUUID() : value.id;
+	if (typeof id !== "string" || id.length === 0) throw new Error("script.id must be a non-empty string");
+	const hide = value.hide ?? false;
+	if (typeof hide !== "boolean") throw new Error("script.hide must be a boolean");
+	if (existingScripts.some(script => script.name === value.name && script.id !== id)) {
+		throw new Error(`A script named "${value.name}" already exists`);
+	}
+	return {
+		version: SCRIPTING_VERSION,
+		id,
+		name: value.name,
+		hide,
+		function_arguments: normalizeFunctionArguments(value.function_arguments ?? []),
+		lines: normalizeScriptLines(value.lines),
+	};
 }
 
 // Initialize shared data from localStorage or use defaults
@@ -175,6 +374,95 @@ export default defineBackground(() => {
 							}));
 							break;
 						}
+					case "get_script_authoring_guide":
+						data = {
+							version: SCRIPTING_VERSION,
+							scriptShape: {
+								version: SCRIPTING_VERSION,
+								id: "optional; omit when creating a script",
+								name: "UniqueNameWithoutSpaces",
+								hide: false,
+								function_arguments: [],
+								lines: [{ conditionGroups: [], actions: [] }],
+							},
+							conditionTypes: [
+								{ name: "IS", value: ConditionType.IS },
+								{ name: "IS_NOT", value: ConditionType.IS_NOT },
+								{ name: "CONTAINS", value: ConditionType.CONTAINS },
+								{ name: "CONTAINS_NOT", value: ConditionType.CONTAINS_NOT },
+								{ name: "EXISTS", value: ConditionType.EXISTS },
+								{ name: "EXISTS_NOT", value: ConditionType.EXISTS_NOT },
+							],
+							conditionTargetTypes: [
+								{ name: "URL", value: ConditionTargetType.URL },
+								{ name: "HOSTNAME", value: ConditionTargetType.HOSTNAME },
+								{ name: "ELEMENT", value: ConditionTargetType.ELEMENT },
+								{ name: "ELEMENT_ATTRIBUTE", value: ConditionTargetType.ELEMENT_ATTRIBUTE },
+								{ name: "VARIABLE", value: ConditionTargetType.VARIABLE },
+							],
+							actionSetMethods: [
+								{ name: "STRING", value: ActionSetMethod.STRING },
+								{ name: "DATE_NOW_PLUS_DAYS", value: ActionSetMethod.DATE_NOW_PLUS_DAYS },
+								{ name: "TEMPLATE", value: ActionSetMethod.TEMPLATE },
+							],
+							actionTypes: SCRIPTING_ACTIONS_TYPES.map(({ name, kind, message_type, available_arguments }) => ({
+								name, kind, message_type, available_arguments,
+							})),
+							actionEncoding: "Each action is { type: one entry from actionTypes, arguments: { ... } }. Each condition is { target: { target_type, element_selector?, attribute?, variable_scope?, variable_name? }, type, string_value }. Conditions inside a group are AND; groups are OR.",
+							execution: "Saving a script never runs it. Run it explicitly from SNOW Bot's Script Editor.",
+						};
+						break;
+					case "list_scripts":
+						data = currentShared.data.scripts.map(({ id, name, version, hide }) => ({ id, name, version, hide }));
+						break;
+					case "get_script": {
+						const args = isRecord(request.params?.arguments) ? request.params.arguments : {};
+						if (typeof args.script_id !== "string" || args.script_id.length === 0) {
+							throw new Error("script_id must be a non-empty string");
+						}
+						const script = currentShared.data.scripts.find(item => item.id === args.script_id);
+						if (!script) throw new Error(`Script "${args.script_id}" was not found`);
+						data = script;
+						break;
+					}
+					case "list_templates":
+						data = currentShared.data.templates.map(({ id, name }) => ({ id, name }));
+						break;
+					case "save_script": {
+						const args = isRecord(request.params?.arguments) ? request.params.arguments : {};
+						const script = normalizeScript(args.script, currentShared.data.scripts);
+						await currentShared.setScript(script);
+						data = { saved: true, script };
+						break;
+					}
+					case "delete_script": {
+						const args = isRecord(request.params?.arguments) ? request.params.arguments : {};
+						if (typeof args.script_id !== "string" || args.script_id.length === 0) {
+							throw new Error("script_id must be a non-empty string");
+						}
+						if (!currentShared.data.scripts.some(script => script.id === args.script_id)) {
+							throw new Error(`Script "${args.script_id}" was not found`);
+						}
+						await currentShared.deleteScript(args.script_id);
+						data = { deleted: true, script_id: args.script_id };
+						break;
+					}
+					case "inspect_active_page": {
+						const args = isRecord(request.params?.arguments) ? request.params.arguments : {};
+						const maxElements = args.max_elements ?? 50;
+						if (typeof maxElements !== "number" || !Number.isInteger(maxElements) || maxElements < 1 || maxElements > 100) {
+							throw new Error("max_elements must be an integer between 1 and 100");
+						}
+						const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+						if (tab?.id === undefined) throw new Error("No focused active browser tab was found");
+						const response = await browser.tabs.sendMessage(tab.id, {
+							type: MessageType.INSPECT_PAGE,
+							data: { max_elements: maxElements },
+						});
+						if (!response?.success) throw new Error(response?.error ?? "The active page could not be inspected");
+						data = response.data;
+						break;
+					}
 					default:
 						return mcpError(request.id, -32602, `Unknown tool: ${toolName}`);
 				}
@@ -439,14 +727,14 @@ export default defineBackground(() => {
 		}
 
 		// create function to send progress reports
-		async function progress_report(session_id: number|null, script: Script, kind: "progress" | "error" | "info" | "response", message: string) {
+		async function progress_report(session_id: number|null, script: Script, kind: "progress" | "error" | "info" | "response", message: string, result?: Record<string, string> | Record<string, string>[]) {
 			LOGGER.log("PROGRESS_REPORT", message);
 			if(session_id === null) return;
 
 			try {
 				await browser.runtime.sendMessage({
 					type: MessageType.PROGRESS_REPORT,
-					data: { session_id, kind, message, meta: script.name }
+					data: { session_id, kind, message, meta: script.name, ...(result ? { result } : {}) }
 				});
 			} catch (error) {
 				LOGGER.log("PROGRESS_REPORT", error);
@@ -590,6 +878,57 @@ export default defineBackground(() => {
 			}
 		}
 
+		function readLocalObject(local_variables: Record<string, string>, name: string): Record<string, string> {
+			const serialized = local_variables[name];
+			if (serialized === undefined) throw new Error(`Object "${name}" has not been created`);
+			return parseScriptObject(serialized, name);
+		}
+
+		function readLocalReturnValue(local_variables: Record<string, string>, name: string): Record<string, string> | Record<string, string>[] {
+			const serialized = local_variables[name];
+			if (serialized === undefined) throw new Error(`Return value "${name}" does not exist`);
+			return parseScriptReturnValue(serialized, name);
+		}
+
+		function createPageLoadWaiter(tabId: number, previousUrl: string) {
+			let navigationStarted = false;
+			let finished = false;
+			let resolvePromise: () => void = () => {};
+			let rejectPromise: (error: Error) => void = () => {};
+			const promise = new Promise<void>((resolve, reject) => {
+				resolvePromise = resolve;
+				rejectPromise = reject;
+			});
+
+			const finish = (error?: Error) => {
+				if (finished) return;
+				finished = true;
+				clearTimeout(timeoutId);
+				browser.tabs.onUpdated.removeListener(onUpdated);
+				if (error) rejectPromise(error);
+				else resolvePromise();
+			};
+			const observe = (status?: string, url?: string) => {
+				if (status === "loading" || (url !== undefined && url !== previousUrl)) {
+					navigationStarted = true;
+				}
+				if (navigationStarted && status === "complete") finish();
+			};
+			const onUpdated = (updatedTabId: number, changeInfo: { status?: string; url?: string }, tab: { url?: string }) => {
+				if (updatedTabId === tabId) observe(changeInfo.status, changeInfo.url ?? tab.url);
+			};
+			const timeoutId = setTimeout(() => {
+				finish(new Error(`Timed out waiting for tab ${tabId} to finish loading`));
+			}, 30000);
+			browser.tabs.onUpdated.addListener(onUpdated);
+
+			return {
+				promise,
+				check: (tab: { status?: string; url?: string }) => observe(tab.status, tab.url),
+				cancel: () => finish(),
+			};
+		}
+
 		// pass_variables become local_variables
 		async function script_worker(session_id: number|null, script: Script, pass_variables: Record<string, string>, is_main: boolean, bot?: BotInstance, foreach_context?: ForeachContext) {
 			try {
@@ -702,6 +1041,66 @@ export default defineBackground(() => {
 									}
 									const value = result.data?.value.toString() ?? "";
 									setVariable(scope, name, value);
+									break;
+								}
+								case ActionKind.CREATE_OBJECT: {
+									const name = resolveActionArgument(action.arguments.name ?? "", local_variables);
+									if (!name) throw new Error("Object name is invalid");
+									setVariable("local", name, "{}");
+									break;
+								}
+								case ActionKind.SET_OBJECT_PROPERTY: {
+									const name = resolveActionArgument(action.arguments.name ?? "", local_variables);
+									const property = resolveActionArgument(action.arguments.property ?? "", local_variables);
+									if (!name) throw new Error("Object name is invalid");
+									if (!property) throw new Error("Object property is invalid");
+									const object = readLocalObject(local_variables, name);
+									Object.defineProperty(object, property, {
+										value: resolveActionArgument(action.arguments.value ?? "", local_variables),
+										enumerable: true,
+										writable: true,
+										configurable: true,
+									});
+									setVariable("local", name, JSON.stringify(object));
+									break;
+								}
+								case ActionKind.RETURN_OBJECT: {
+									const name = resolveActionArgument(action.arguments.name ?? "", local_variables);
+									if (!name) throw new Error("Object name is invalid");
+									const result = readLocalReturnValue(local_variables, name);
+									await progress_report(session_id, script, "response", `Returned object "${name}"`, result);
+									return;
+								}
+								case ActionKind.ASSIGN_CURRENT_URL: {
+									bot = bot ?? await COMMANDER.getBotFocus();
+									const scope = action.arguments.scope;
+									const name = action.arguments.name;
+									if (!scope) throw new Error("Variable scope is invalid");
+									if (!name) throw new Error("Variable name is invalid");
+									setVariable(scope, name, await bot.getUrl());
+									break;
+								}
+								case ActionKind.CLICK_AND_WAIT_FOR_NAVIGATION: {
+									bot = bot ?? await COMMANDER.getBotFocus();
+									const element_selector = resolveActionArgument(action.arguments.element_selector ?? "", local_variables);
+									if (!element_selector) throw new Error("Element selector is invalid");
+									const previousUrl = await bot.getUrl();
+									const waiter = createPageLoadWaiter(bot.tabId, previousUrl);
+									try {
+										const response = await withTimeout(
+											bot.sendMessage(MessageType.TRIGGER_ELEMENT_EVENT, {
+												element_selector,
+												event_type: "click",
+											}),
+											5000,
+											`Timed out while clicking ${element_selector}`
+										);
+										if (!response.success) throw new Error(`Failed to click ${element_selector}: ${response.error}`);
+										await waiter.promise;
+									} catch (error) {
+										waiter.cancel();
+										throw error;
+									}
 									break;
 								}
 								case ActionKind.MESSAGE_TYPE: {
@@ -851,7 +1250,16 @@ export default defineBackground(() => {
 									await browser.tabs.create({ url, active: true });
 								} else {
 									bot = bot ?? await COMMANDER.getBotFocus();
-									await browser.tabs.update(bot.tabId, { url });
+									const previousUrl = await bot.getUrl();
+									const waiter = createPageLoadWaiter(bot.tabId, previousUrl);
+									try {
+										const updatedTab = await browser.tabs.update(bot.tabId, { url });
+										if (updatedTab) waiter.check(updatedTab);
+										await waiter.promise;
+									} catch (error) {
+										waiter.cancel();
+										throw error;
+									}
 								}
 								break;
 								}

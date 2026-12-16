@@ -5,6 +5,14 @@ import { create_chat_bubble, create_element, create_text_element } from "@/compo
 import { MessageType, registerMessageHandler } from "@/components/messaging";
 import { ScriptingUI } from "./scripting_ui";
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isResultPayload(value: unknown): value is Record<string, unknown> | Record<string, unknown>[] {
+	return isPlainRecord(value) || (Array.isArray(value) && value.every(isPlainRecord));
+}
+
 export class ChatUI extends ScriptingUI {
 	private static activeInstance: ChatUI | null = null;
 	private static isListenerRegistered = false;
@@ -42,7 +50,12 @@ export class ChatUI extends ScriptingUI {
 				const instance = ChatUI.activeInstance;
 				if (instance && message.data && message.data.session_id === instance.SESSION_ID && message.data.message) {
 					console.log("message.data", message.data);
-					instance.appendHistory(message.data.kind, message.data.kind, message.data.message, String(message.data.meta ?? ""));
+					const result = message.data.result;
+					if (isResultPayload(result)) {
+						instance.appendObjectCard(result, String(message.data.meta ?? ""));
+					} else {
+						instance.appendHistory(message.data.kind, message.data.kind, message.data.message, String(message.data.meta ?? ""));
+					}
 				}
 			}
 		});
@@ -72,6 +85,46 @@ export class ChatUI extends ScriptingUI {
 
 		create_chat_bubble(this.historyContainer, kind, title, text, meta);
 		this.historyContainer.scrollTop = this.historyContainer.scrollHeight;
+	}
+
+	private appendObjectCard(result: Record<string, unknown> | Record<string, unknown>[], scriptName: string) {
+		if (!this.historyContainer) return;
+
+		const row = create_element(this.historyContainer, "div", { class: "chat-history-entry chat-history-response chat-result-card" });
+		const header = create_element(row, "div", { class: "chat-history-header" });
+		create_text_element(header, "span", "Returned Object", { class: "chat-history-title" });
+		if (scriptName) create_text_element(header, "span", scriptName, { class: "chat-history-meta" });
+
+		const table = create_element(row, "table", { class: "table chat-result-table" });
+		const thead = create_element(table, "thead");
+		const headerRow = create_element(thead, "tr");
+		const tbody = create_element(table, "tbody");
+		if (Array.isArray(result)) {
+			const columns = [...new Set(result.flatMap(item => Object.keys(item)))];
+			for (const column of columns) create_text_element(headerRow, "th", column);
+			for (const item of result) {
+				const tableRow = create_element(tbody, "tr");
+				for (const column of columns) {
+					const cell = create_element(tableRow, "td");
+					cell.innerText = this.formatResultValue(item[column]);
+				}
+			}
+		} else {
+			create_text_element(headerRow, "th", "Field");
+			create_text_element(headerRow, "th", "Value");
+			for (const [key, value] of Object.entries(result)) {
+				const tableRow = create_element(tbody, "tr");
+				create_text_element(tableRow, "th", key);
+				const valueCell = create_element(tableRow, "td");
+				valueCell.innerText = this.formatResultValue(value);
+			}
+		}
+
+		this.historyContainer.scrollTop = this.historyContainer.scrollHeight;
+	}
+
+	private formatResultValue(value: unknown): string {
+		return typeof value === "string" ? value : JSON.stringify(value) ?? String(value);
 	}
 
 	private hideSuggestionPanel() {

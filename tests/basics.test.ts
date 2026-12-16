@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { success_message, error_message, SharedData, background_check_conditions, migrateScriptingData, BotCommander, BotSelect, LogFrom, Logger } from '../components/basics';
-import { withTimeout } from '../components/messaging';
+import { MessageType, withTimeout } from '../components/messaging';
 import { DEFAULT_ACTIVE, DEFAULT_ALLOW_PROMPT, DEFAULT_PASTE_CLEANER_ENABLED } from '../components/constants';
 import { ConditionType, ConditionTargetType } from '../components/scripting';
 import { resolveTemplateContent } from '../components/template-resolution';
@@ -27,6 +27,13 @@ describe('basics utilities', () => {
       hostname: 'example.com',
       is_busy: false,
     }]);
+  });
+
+  it('broadcast state updates succeed when no content bots are registered', async () => {
+    const commander = new BotCommander(new Logger(LogFrom.background));
+
+    await expect(commander.sendMessageAll(MessageType.UPDATE_SHARED_DATA, {}))
+      .resolves.toEqual({ success: true, data: {} });
   });
 
   it('SharedData defaults are applied', () => {

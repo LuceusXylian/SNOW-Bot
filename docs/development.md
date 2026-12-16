@@ -39,3 +39,7 @@ Zensical reads Markdown from `docs/`, configuration from `zensical.toml`, and wr
 - `public/` — static assets copied into the extension.
 
 The extension uses WXT and `@wxt-dev/runtime` for communication between the popup, background, and content scripts. Keep changes within the existing message flow and update the relevant documentation when behavior changes.
+
+## MCP bridge
+
+The loopback MCP server is implemented in `scripts/mcp-server.mjs`; tool schemas are exposed there and handled by the extension in `entrypoints/background.ts`. Keep both tool lists and input schemas aligned when adding capabilities. Script changes go through `SharedData`; page inspection uses a read-only content-script message and must not collect field values. MCP script authoring details are in [Scripts](scripts.md#mcp-script-authoring).

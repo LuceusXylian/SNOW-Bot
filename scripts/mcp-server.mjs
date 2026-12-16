@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { WebSocket, WebSocketServer } from "ws";
+import { z } from "zod";
 
 const port = Number(process.env.SNOW_BOT_MCP_PORT ?? 45127);
 let expectedExtensionId = process.env.SNOW_BOT_EXTENSION_ID?.trim();
@@ -140,14 +141,63 @@ const tools = [
 	{
 		name: "get_extension_debug_data",
 		description: "Get extension identity, current shared configuration, and recent background logs.",
+		inputSchema: {},
+		readOnly: true,
 	},
 	{
 		name: "get_current_bots",
 		description: "Get the currently registered content-script bots and their tab assignments.",
+		inputSchema: {},
+		readOnly: true,
 	},
 	{
 		name: "get_active_tabs",
 		description: "Get active tabs in all windows, including every frame ID, parent frame ID, and frame URL.",
+		inputSchema: {},
+		readOnly: true,
+	},
+	{
+		name: "get_script_authoring_guide",
+		description: "Get the supported SNOW Bot script format, condition enums, and action types. Scripts saved by MCP are not run automatically.",
+		inputSchema: {},
+		readOnly: true,
+	},
+	{
+		name: "list_scripts",
+		description: "List saved script IDs, names, versions, and hidden status.",
+		inputSchema: {},
+		readOnly: true,
+	},
+	{
+		name: "get_script",
+		description: "Get a saved SNOW Bot script by ID, including its lines and actions.",
+		inputSchema: { script_id: z.string().min(1) },
+		readOnly: true,
+	},
+	{
+		name: "list_templates",
+		description: "List saved template IDs and names for use by InsertTemplate script actions.",
+		inputSchema: {},
+		readOnly: true,
+	},
+	{
+		name: "save_script",
+		description: "Create or update a SNOW Bot script with name and lines [{ conditionGroups: [{ conditions: [...] }], actions: [{ type, arguments }] }]. Use get_script_authoring_guide for enum values and action argument requirements. Omit id to create; saving never executes it.",
+		inputSchema: { script: z.record(z.string(), z.unknown()) },
+		readOnly: false,
+	},
+	{
+		name: "delete_script",
+		description: "Delete a saved SNOW Bot script by ID.",
+		inputSchema: { script_id: z.string().min(1) },
+		readOnly: false,
+		destructive: true,
+	},
+	{
+		name: "inspect_active_page",
+		description: "Read a bounded snapshot of headings and interactive-element metadata from the focused active tab. Does not read field values or change the page.",
+		inputSchema: { max_elements: z.number().int().min(1).max(100).optional() },
+		readOnly: true,
 	},
 ];
 
@@ -156,10 +206,10 @@ function createMcpServer() {
 	for (const tool of tools) {
 		server.registerTool(tool.name, {
 			description: tool.description,
-			inputSchema: {},
-			annotations: { readOnlyHint: true, destructiveHint: false },
-		}, async () => {
-			const response = await requestExtension("tools/call", { name: tool.name });
+			inputSchema: tool.inputSchema,
+			annotations: { readOnlyHint: tool.readOnly, destructiveHint: tool.destructive ?? false },
+		}, async (arguments_) => {
+			const response = await requestExtension("tools/call", { name: tool.name, arguments: arguments_ });
 			if (response.error) throw new Error(response.error.message ?? "SNOW Bot tool call failed");
 			return response.result;
 		});

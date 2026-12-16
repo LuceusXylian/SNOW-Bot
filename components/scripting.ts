@@ -95,6 +95,11 @@ export enum ActionKind {
 	EXIT_CURRENT_SCRIPT = 9,
 	/** Exits all script levels (current + callers) */
 	EXIT_ALL_SCRIPTS = 10,
+	CREATE_OBJECT = 11,
+	SET_OBJECT_PROPERTY = 12,
+	RETURN_OBJECT = 13,
+	ASSIGN_CURRENT_URL = 14,
+	CLICK_AND_WAIT_FOR_NAVIGATION = 15,
 }
 
 export enum ActionSetMethod {
@@ -146,6 +151,36 @@ export interface Action {
     arguments: ActionArguments,
 }
 
+export type ScriptObject = Record<string, string>;
+export type ScriptReturnValue = ScriptObject | ScriptObject[];
+
+function isStringRecord(value: unknown): value is ScriptObject {
+	return typeof value === "object" && value !== null && !Array.isArray(value)
+		&& Object.values(value).every(item => typeof item === "string");
+}
+
+function parseSerializedObject(serialized: string, name: string): unknown {
+	try {
+		return JSON.parse(serialized);
+	} catch (error) {
+		throw new Error(`Local value "${name}" contains invalid JSON: ${error instanceof Error ? error.message : String(error)}`);
+	}
+}
+
+export function parseScriptObject(serialized: string, name: string): ScriptObject {
+	const value = parseSerializedObject(serialized, name);
+	if (!isStringRecord(value)) {
+		throw new Error(`Local variable "${name}" is not an object containing string values`);
+	}
+	return value;
+}
+
+export function parseScriptReturnValue(serialized: string, name: string): ScriptReturnValue {
+	const value = parseSerializedObject(serialized, name);
+	if (isStringRecord(value) || (Array.isArray(value) && value.every(isStringRecord))) return value;
+	throw new Error(`Return value "${name}" must be an object or an array of objects containing string values`);
+}
+
 
 export const SCRIPTING_ACTIONS_TYPES: ActionType[] = [
 	{
@@ -182,6 +217,38 @@ export const SCRIPTING_ACTIONS_TYPES: ActionType[] = [
 			{ argument: "name", type: "text", required: true, use_set_method: false },
 			{ argument: "attribute", type: "text", required: true, use_set_method: false },
 		],
+	},
+	{
+		name: "Create Object",
+		kind: ActionKind.CREATE_OBJECT,
+		available_arguments: [{ argument: "name", type: "text", required: true, use_set_method: false }],
+	},
+	{
+		name: "Set Object Property",
+		kind: ActionKind.SET_OBJECT_PROPERTY,
+		available_arguments: [
+			{ argument: "name", type: "text", required: true, use_set_method: false },
+			{ argument: "property", type: "text", required: true, use_set_method: false },
+			{ argument: "value", type: "text", required: true, use_set_method: true },
+		],
+	},
+	{
+		name: "Return Object",
+		kind: ActionKind.RETURN_OBJECT,
+		available_arguments: [{ argument: "name", type: "text", required: true, use_set_method: false }],
+	},
+	{
+		name: "Assign Current URL",
+		kind: ActionKind.ASSIGN_CURRENT_URL,
+		available_arguments: [
+			{ argument: "scope", type: "text", required: true, use_set_method: false },
+			{ argument: "name", type: "text", required: true, use_set_method: false },
+		],
+	},
+	{
+		name: "Click and Wait for Navigation",
+		kind: ActionKind.CLICK_AND_WAIT_FOR_NAVIGATION,
+		available_arguments: [{ argument: "element_selector", type: "text", required: true, use_set_method: false }],
 	},
 	{
 		name: "SetElementAttribute",

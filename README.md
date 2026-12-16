@@ -67,12 +67,16 @@ Browser Debug Pages
 - about:debugging#/runtime/this-firefox
 - chrome://extensions/  
 
-## MCP diagnostics bridge
+## MCP bridge
 VS Code starts the local MCP server from `.vscode/mcp.json`. When prompted, enter the SNOW Bot extension ID shown in the browser's extension details. Keep the extension enabled; its background connects to the server over loopback WebSocket.
 
 Available tools:
 - `get_extension_debug_data` — extension identity, shared configuration, and recent background logs.
 - `get_current_bots` — registered bots and their tab assignments.
 - `get_active_tabs` — active tabs across windows and all frame URLs.
+- `get_script_authoring_guide`, `list_scripts`, `get_script`, `list_templates` — discover the script format and existing items.
+- `save_script`, `delete_script` — manage saved scripts; saved scripts are not run automatically.
+- `inspect_active_page` — read a bounded, value-free snapshot of headings and interactive controls from the focused tab.
 
 The MCP server binds only to `127.0.0.1` and checks the extension ID handshake. The external runtime port named `snow-bot-mcp` remains available for explicitly allowlisted companion extensions; set `SNOW_BOT_MCP_CLIENT_IDS` when building to enable that path.
+See [MCP script authoring](docs/scripts.md#mcp-script-authoring) for the script format and safety notes.
