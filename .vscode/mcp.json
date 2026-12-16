@@ -1,0 +1,8 @@
+{
+    "servers": {
+        "snow-bot": {
+            "type": "http",
+            "url": "http://127.0.0.1:45127/mcp"
+        }
+    }
+}

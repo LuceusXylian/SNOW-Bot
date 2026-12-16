@@ -50,7 +50,7 @@ it("exposes diagnostics tools and forwards calls to the browser bridge", async (
 				rejectReady(new Error(`MCP server exited before starting with code ${code}: ${serverOutput}`));
 			});
 		});
-		await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}`)));
+		await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
 		extension = new WebSocket(`ws://127.0.0.1:${port}`, {
 			origin: `chrome-extension://${extensionId}`,
 		});
@@ -88,6 +88,7 @@ it("exposes diagnostics tools and forwards calls to the browser bridge", async (
 
 		const result = await client.callTool({ name: "get_current_bots", arguments: {} });
 		expect(result.content).toEqual([{ type: "text", text: "[]" }]);
+		expect(serverOutput).not.toContain("Bad Request: Server not initialized");
 
 		const script = { name: "Example", lines: [{ conditionGroups: [], actions: [] }] };
 		await client.callTool({ name: "save_script", arguments: { script } });
