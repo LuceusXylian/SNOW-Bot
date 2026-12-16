@@ -3,7 +3,6 @@ import { registerMessageHandler, type Message, type MessageResponse, MessageType
 import { KEY_SHARED_DATA, APP_NAME, SCRIPTING_VERSION } from "@/components/constants";
 import { ActionSetMethod, ActionKind, type Action, type ActionArguments, type Condition, type ConditionGroup, ConditionTargetType, ConditionType, type ForeachContext, type FunctionArgument, type Script, type ScriptLine, SCRIPTING_ACTIONS_TYPES, parseScriptObject, parseScriptReturnValue, testCondition, conditionType_toString } from "@/components/scripting";
 import { play_audio } from "@/components/client";
-import { createPageLoadWaiter, navigateTabAndWait, openUrlInNewTabAndWait } from "@/components/page-navigation";
 
 const LOGGER = new Logger(LogFrom.background);
 LOGGER.debug("start");
@@ -54,7 +53,7 @@ const MCP_TOOLS = [
 	},
 	{
 		name: "save_script",
-		description: "Create or update a SNOW Bot script with name and lines [{ conditionGroups: [{ conditions: [...] }], actions: [{ type, arguments }] }]. Use get_script_authoring_guide for enum values and action argument requirements. Omit id to create; saving never executes it.",
+		description: "Create or update a SNOW Bot script with name and lines [{ conditionGroups: [{ conditions: [...] }], actions: [{ type, arguments }] }]. Use get_script_authoring_guide for enum values and action argument requirements. Omit id to create an id in the SCRIPT + current timestamp format; saving never executes it.",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -222,7 +221,7 @@ function normalizeScript(value: unknown, existingScripts: Script[]): Script {
 	if (typeof value.name !== "string" || value.name.trim().length === 0 || value.name.includes(" ")) {
 		throw new Error("script.name must be a non-empty name without spaces");
 	}
-	const id = value.id === undefined ? crypto.randomUUID() : value.id;
+	const id = value.id === undefined ? "SCRIPT" + Date.now() : value.id;
 	if (typeof id !== "string" || id.length === 0) throw new Error("script.id must be a non-empty string");
 	const hide = value.hide ?? false;
 	if (typeof hide !== "boolean") throw new Error("script.hide must be a boolean");
@@ -891,6 +890,59 @@ export default defineBackground(() => {
 			return parseScriptReturnValue(serialized, name);
 		}
 
+		function createPageLoadWaiter(tabId: number, previousUrl: string, expectedUrl?: string) {
+			let navigationStarted = false;
+			let finished = false;
+			let pollTimeoutId: ReturnType<typeof setTimeout> | undefined;
+			let resolvePromise: () => void = () => {};
+			let rejectPromise: (error: Error) => void = () => {};
+			const promise = new Promise<void>((resolve, reject) => {
+				resolvePromise = resolve;
+				rejectPromise = reject;
+			});
+
+			const finish = (error?: Error) => {
+				if (finished) return;
+				finished = true;
+				clearTimeout(timeoutId);
+				if (pollTimeoutId !== undefined) clearTimeout(pollTimeoutId);
+				browser.tabs.onUpdated.removeListener(onUpdated);
+				if (error) rejectPromise(error);
+				else resolvePromise();
+			};
+			const observe = (status?: string, url?: string) => {
+				if (status === "loading" || (url !== undefined && url !== previousUrl)) {
+					navigationStarted = true;
+				}
+				if (status === "complete" && (navigationStarted || (expectedUrl !== undefined && url === expectedUrl))) finish();
+			};
+			const onUpdated = (updatedTabId: number, changeInfo: { status?: string; url?: string }, tab: { url?: string }) => {
+				if (updatedTabId === tabId) observe(changeInfo.status, changeInfo.url ?? tab.url);
+			};
+			const pollTabStatus = async () => {
+				if (finished) return;
+				try {
+					const tab = await browser.tabs.get(tabId);
+					observe(tab.status, tab.url);
+				} catch (error) {
+					finish(error instanceof Error ? error : new Error(String(error)));
+					return;
+				}
+				if (!finished) pollTimeoutId = setTimeout(() => void pollTabStatus(), 250);
+			};
+			const timeoutId = setTimeout(() => {
+				finish(new Error(`Timed out waiting for tab ${tabId} to finish loading`));
+			}, 30000);
+			browser.tabs.onUpdated.addListener(onUpdated);
+			void pollTabStatus();
+
+			return {
+				promise,
+				check: (tab: { status?: string; url?: string }) => observe(tab.status, tab.url),
+				cancel: () => finish(),
+			};
+		}
+
 		// pass_variables become local_variables
 		async function script_worker(session_id: number|null, script: Script, pass_variables: Record<string, string>, is_main: boolean, bot?: BotInstance, foreach_context?: ForeachContext) {
 			try {
@@ -1046,20 +1098,47 @@ export default defineBackground(() => {
 									bot = bot ?? await COMMANDER.getBotFocus();
 									const element_selector = resolveActionArgument(action.arguments.element_selector ?? "", local_variables);
 									if (!element_selector) throw new Error("Element selector is invalid");
+									const hrefData: Record<string, any> = {
+										element_selector,
+										attribute: "href",
+									};
+									if (foreach_context) {
+										hrefData.foreach_selector = foreach_context.foreach_selector;
+										hrefData.foreach_index = foreach_context.foreach_index;
+									}
+									const hrefResult = await withTimeout(
+										bot.sendMessage(MessageType.GET_ELEMENT_ATTRIBUTE, hrefData),
+										5000,
+										`Timed out while reading href for selector ${element_selector}`
+									);
+									if (!hrefResult.success) throw new Error(`Failed to read href for ${element_selector}: ${hrefResult.error}`);
+									const href = hrefResult.data?.value?.toString() ?? "";
 									const previousUrl = await bot.getUrl();
-									const waiter = createPageLoadWaiter(browser.tabs.onUpdated, bot.tabId, previousUrl);
+									const targetUrl = href ? new URL(href, previousUrl).href : undefined;
+									const tabId = bot.tabId;
+									const waiter = createPageLoadWaiter(tabId, previousUrl, targetUrl);
 									try {
-										const response = await withTimeout(
-											bot.sendMessage(MessageType.TRIGGER_ELEMENT_EVENT, {
-												element_selector,
-												event_type: "click",
-											}),
-											5000,
-											`Timed out while clicking ${element_selector}`
-										);
-										if (!response.success) throw new Error(`Failed to click ${element_selector}: ${response.error}`);
+										if (targetUrl) {
+											const updatedTab = await browser.tabs.update(tabId, { url: targetUrl });
+											if (updatedTab) waiter.check(updatedTab);
+											waiter.check(await browser.tabs.get(tabId));
+										} else {
+											const response = await withTimeout(
+												bot.sendMessage(MessageType.TRIGGER_ELEMENT_EVENT, {
+													element_selector,
+													event_type: "click",
+													...(foreach_context && {
+														foreach_selector: foreach_context.foreach_selector,
+														foreach_index: foreach_context.foreach_index,
+													}),
+												}),
+												5000,
+												`Timed out while clicking ${element_selector}`
+											);
+											if (!response.success) throw new Error(`Failed to click ${element_selector}: ${response.error}`);
+										}
 										await waiter.promise;
-										bot = await COMMANDER.waitForTabBot(bot.tabId);
+										bot = await COMMANDER.waitForTabBot(tabId);
 									} catch (error) {
 										waiter.cancel();
 										throw error;
@@ -1209,23 +1288,21 @@ export default defineBackground(() => {
 								const newTab = action.arguments.new_tab !== "false";
 								progress_report(session_id, script, "progress", "Opening URL: " + url + (newTab ? " (new tab)" : ""));
 								if (newTab) {
-									const tabId = await openUrlInNewTabAndWait(
-										browser.tabs,
-										(tabId, properties) => browser.tabs.update(tabId, properties),
-										url,
-									);
-									bot = await COMMANDER.waitForTabBot(tabId);
+									// TODO: if varname is provided then save created tabId as local variable
+									await browser.tabs.create({ url, active: true });
 								} else {
 									bot = bot ?? await COMMANDER.getBotFocus();
 									const previousUrl = await bot.getUrl();
-									await navigateTabAndWait(
-										browser.tabs.onUpdated,
-										(tabId, properties) => browser.tabs.update(tabId, properties),
-										bot.tabId,
-										previousUrl,
-										url,
-									);
-									bot = await COMMANDER.waitForTabBot(bot.tabId);
+									const waiter = createPageLoadWaiter(bot.tabId, previousUrl, url);
+									try {
+										const updatedTab = await browser.tabs.update(bot.tabId, { url });
+										if (updatedTab) waiter.check(updatedTab);
+										waiter.check(await browser.tabs.get(bot.tabId));
+										await waiter.promise;
+									} catch (error) {
+										waiter.cancel();
+										throw error;
+									}
 								}
 								break;
 								}

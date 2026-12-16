@@ -29,64 +29,6 @@ describe('basics utilities', () => {
     }]);
   });
 
-  it('retries waking the main-frame bot until it reconnects', async () => {
-    const commander = new BotCommander(new Logger(LogFrom.background));
-    let attempts = 0;
-    const sendMessage = vi.fn(async (_tabId: number, message: { type: MessageType }, options: { frameId: number }) => {
-      expect(message.type).toBe(MessageType.WAKE_UP);
-      expect(options.frameId).toBe(0);
-      attempts++;
-      if (attempts === 1) throw new Error('Receiving end does not exist');
-      commander.add_bot(BotSelect.BOT_ID, 17, 'example.com');
-      return success_message({ bot_id: 0 });
-    });
-    vi.stubGlobal('browser', {
-      webNavigation: {
-        getAllFrames: vi.fn(async () => [{ frameId: 0 }, { frameId: 3 }]),
-      },
-      tabs: { sendMessage },
-    });
-
-    try {
-      const bot = await commander.waitForTabBot(17);
-
-      expect(bot.tabId).toBe(17);
-      expect(bot.bot_select).toBe(BotSelect.ACTIVE_TAB);
-      expect(sendMessage).toHaveBeenCalledTimes(2);
-      expect(sendMessage.mock.calls.map((call) => call[2]?.frameId)).toEqual([0, 0]);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it('tries another frame when the first frame has no message receiver', async () => {
-    const logger = new Logger(LogFrom.background);
-    vi.spyOn(logger, 'log').mockImplementation(() => {});
-    const commander = new BotCommander(logger);
-    const bot = commander.add_bot(BotSelect.BOT_ID, 17, 'example.com');
-    const sendMessage = vi.fn(async (_tabId: number, _message: { type: MessageType }, options: { frameId: number }) => {
-      if (options.frameId === 5) throw new Error('Receiving end does not exist');
-      return success_message({ received: true });
-    });
-    vi.stubGlobal('browser', {
-      webNavigation: {
-        getAllFrames: vi.fn(async () => [
-          { frameId: 5, url: 'https://example.com/iframe' },
-          { frameId: 0, url: 'https://example.com/' },
-        ]),
-      },
-      tabs: { sendMessage },
-    });
-
-    try {
-      await expect(bot.sendMessage(MessageType.GET_ELEMENT_ATTRIBUTE, {}))
-        .resolves.toEqual(success_message({ received: true }));
-      expect(sendMessage.mock.calls.map((call) => call[2]?.frameId)).toEqual([5, 0]);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
   it('broadcast state updates succeed when no content bots are registered', async () => {
     const commander = new BotCommander(new Logger(LogFrom.background));
 

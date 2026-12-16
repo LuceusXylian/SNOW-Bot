@@ -182,7 +182,7 @@ const tools = [
 	},
 	{
 		name: "save_script",
-		description: "Create or update a SNOW Bot script with name and lines [{ conditionGroups: [{ conditions: [...] }], actions: [{ type, arguments }] }]. Use get_script_authoring_guide for enum values and action argument requirements. Omit id to create; saving never executes it.",
+		description: "Create or update a SNOW Bot script with name and lines [{ conditionGroups: [{ conditions: [...] }], actions: [{ type, arguments }] }]. Use get_script_authoring_guide for enum values and action argument requirements. Omit id to create an id in the SCRIPT + current timestamp format; saving never executes it.",
 		inputSchema: { script: z.record(z.string(), z.unknown()) },
 		readOnly: false,
 	},

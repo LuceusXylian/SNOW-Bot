@@ -1,5 +1,5 @@
 import { QUERY_SELECTOR_LIST_DELIMITER, DEFAULT_ACTIVE, DEFAULT_ALLOW_PROMPT, DEFAULT_PASTE_CLEANER_ENABLED, MAX_LOG_ENTRIES, DEFAULT_ALLOW_ALERT_NOTIFY, DEFAULT_DATETIME_LOCALE, DEFAULT_NOTIFY_SOUND_ENABLED, DEFAULT_NOTIFY_SOUND_SOURCE, DEFAULT_NOTIFY_SPEAKER_DEVICE, get_default_button_grid_cols, SCRIPTING_VERSION } from "./constants";
-import { MessageType, sendMessage, withTimeout, type MessageResponse } from "./messaging";
+import { MessageType, sendMessage } from "./messaging";
 import { testCondition, ConditionTargetType, conditionType_toString, type ConditionGroup, type Script, type Trigger } from "./scripting";
 
 export enum LogFrom {
@@ -262,17 +262,11 @@ export class BotCommander {
 						}
 						
 						const firstFrame = filtered_frames[0]!;
-						let first: MessageResponse<any>;
-						try {
-							first = await browser.tabs.sendMessage(this.tabId, {
+						const first = await browser.tabs.sendMessage(this.tabId, {
 								type: message_type,
 								data: data,
 								frameId: firstFrame.frameId
 							}, { frameId: firstFrame.frameId });
-						} catch (error) {
-							self.LOGGER.log("sendMessage(", message_type, ", ", data, ") failed for tabId:"+this.tabId+" frameId:"+firstFrame.frameId, error);
-							first = error_message("Failed to send message: " + String(error));
-						}
 						console.log("sendMessage first ", first);
 						
 						if (!first.success) {
@@ -336,27 +330,15 @@ export class BotCommander {
 
 		while (Date.now() < deadline) {
 			try {
-				const frames = await withTimeout(
-					browser.webNavigation.getAllFrames({ tabId }),
-					Math.min(500, deadline - Date.now()),
-					`Timed out finding frames for tab ${tabId}`,
-				);
+				const frames = await browser.webNavigation.getAllFrames({ tabId });
 				if (frames === null) throw new Error("Unable to get frames for tab");
-				const mainFrame = frames.find(frame => frame.frameId === 0);
-				if (!mainFrame) {
-					lastError = new Error("Main frame is not available");
-				} else {
-					const responseTimeout = Math.min(500, deadline - Date.now());
-					if (responseTimeout <= 0) break;
+
+				for (const frame of frames) {
 					try {
-						const response = await withTimeout(
-							browser.tabs.sendMessage(
-								tabId,
-								{ type: MessageType.WAKE_UP, frameId: mainFrame.frameId },
-								{ frameId: mainFrame.frameId },
-							),
-							responseTimeout,
-							`Timed out waking the content bot on tab ${tabId}`,
+						const response = await browser.tabs.sendMessage(
+							tabId,
+							{ type: MessageType.WAKE_UP, frameId: frame.frameId },
+							{ frameId: frame.frameId },
 						);
 						if (response?.success) {
 							const bot = this.botInstances.find(instance => instance?.tabId === tabId);
@@ -376,8 +358,7 @@ export class BotCommander {
 				lastError = error;
 			}
 
-			const remaining = deadline - Date.now();
-			if (remaining > 0) await sleep(Math.min(100, remaining));
+			await sleep(100);
 		}
 
 		throw new Error(`Timed out waiting for the content bot on tab ${tabId}: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
