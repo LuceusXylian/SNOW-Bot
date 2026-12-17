@@ -1299,6 +1299,7 @@ export default defineBackground(() => {
 										if (updatedTab) waiter.check(updatedTab);
 										waiter.check(await browser.tabs.get(bot.tabId));
 										await waiter.promise;
+										bot = await COMMANDER.waitForTabBot(bot.tabId);
 									} catch (error) {
 										waiter.cancel();
 										throw error;

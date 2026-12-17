@@ -23,6 +23,13 @@ function focuser(event: Event) {
 	}
 }
 
+function waitForFullPageLoad(): Promise<void> {
+	if (document.readyState === "complete") return Promise.resolve();
+	return new Promise(resolve => {
+		window.addEventListener("load", () => resolve(), { once: true });
+	});
+}
+
 /**
  * Handler for messages from background script
  */
@@ -50,6 +57,7 @@ class BackgroundMessageHandler {
 		}
 
 		this.bot_id = response.data.bot_id;
+		await waitForFullPageLoad();
 		const readyResponse = await sendMessage(LOGGER, {
 			type: MessageType.BOT_READY,
 			data: { bot_id: this.bot_id, href: location.href },
@@ -841,6 +849,7 @@ export default defineContentScript({
 		background_message_handler.setup_trigger_watchers();
 		
 		// SEND BOT_READY, set is_busy=false
+		await waitForFullPageLoad();
 		const response = await sendMessage(LOGGER, { type: MessageType.BOT_READY, data: {bot_id: bot_id, href: location.href} });
 		LOGGER.debug("Content ready signal sent bot_id:", bot_id, "response:", response);
 
